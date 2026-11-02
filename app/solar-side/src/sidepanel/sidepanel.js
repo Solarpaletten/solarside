@@ -17,6 +17,17 @@ import {
 } from "../lib/history.js";
 import { MSG } from "../lib/messages.js";
 import { initTtsControls } from "../lib/tts-controls.js";
+import {
+  LANGS,
+  SOURCE_AUTO,
+  createPrefsStore,
+  canSwap,
+  swap,
+  sameLanguageBlocked,
+  looksUntranslated,
+} from "../lib/translate-prefs.js";
+import { createRequestGate } from "../lib/request-gate.js";
+import { buildTranslateRequest, directionOf, historyEntry, createHistoryQueue } from "../lib/translate-flow.js";
 
 // ──────────── DOM refs ────────────
 const $ = (id) => document.getElementById(id);
@@ -78,6 +89,86 @@ function ttsStop() {
 }
 window.addEventListener("pagehide", ttsStop);
 
+// ──────────── Translate direction (TRANSLATE-R1) ────────────
+const gate = createRequestGate();
+const prefsStore = createPrefsStore({
+  storage: chrome.storage.local,
+  onChanged: (cb) => chrome.storage.onChanged.addListener(cb),
+});
+const queueHistory = createHistoryQueue(addToHistory);
+let shownRequest = null; // request whose result is currently on screen
+const dirEls = {
+  source: $("solar-translate-source"),
+  target: $("solar-translate-target"),
+  swap: $("solar-translate-swap"),
+  hint: $("solar-translate-hint"),
+  direction: $("solar-result-direction"),
+  note: $("solar-result-note"),
+};
+function fillLangSelects() {
+  if (!dirEls.source || !dirEls.target) return;
+  dirEls.source.textContent = "";
+  dirEls.target.textContent = "";
+  const auto = document.createElement("option");
+  auto.value = SOURCE_AUTO;
+  auto.textContent = "Авто";
+  dirEls.source.append(auto);
+  for (const l of LANGS) {
+    for (const sel of [dirEls.source, dirEls.target]) {
+      const o = document.createElement("option");
+      o.value = l.code;
+      o.textContent = l.label;
+      sel.append(o);
+    }
+  }
+}
+function setDirHint(text) {
+  if (!dirEls.hint) return;
+  dirEls.hint.textContent = text || "";
+  dirEls.hint.classList.toggle("hidden", !text);
+}
+function renderDirection() {
+  const p = prefsStore.get();
+  if (dirEls.source) dirEls.source.value = p.source;
+  if (dirEls.target) dirEls.target.value = p.target;
+  if (dirEls.swap) {
+    dirEls.swap.disabled = !canSwap(p);
+    dirEls.swap.title = canSwap(p) ? "Поменять языки местами" : "Выберите исходный язык";
+  }
+  setDirHint(sameLanguageBlocked(p) ? "Исходный и целевой язык совпадают" : "");
+}
+function isLoading() {
+  return !els.loading.classList.contains("hidden");
+}
+// A context change makes every request in flight stale. The HTTP request is
+// not cancelled (the server may finish and store it); its answer is ignored.
+function invalidateInFlight(reason, hint = "") {
+  gate.invalidate(reason);
+  if (isLoading()) {
+    if (shownRequest && lastResponse) {
+      lastRequest = shownRequest;
+      show("result");
+    } else {
+      show("empty");
+    }
+  }
+  if (hint) setDirHint(hint);
+}
+// Changes the saved direction only — never starts a translation.
+function changeDirection(partial) {
+  const wasLoadingTranslate = isLoading() && lastRequest?.action === "translate";
+  prefsStore.set(partial);
+  if (wasLoadingTranslate) invalidateInFlight("prefs", "Направление изменено — запустите перевод снова");
+}
+prefsStore.onUpdate(renderDirection);
+dirEls.source?.addEventListener("change", () => changeDirection({ source: dirEls.source.value }));
+dirEls.target?.addEventListener("change", () => changeDirection({ target: dirEls.target.value }));
+dirEls.swap?.addEventListener("click", () => {
+  const p = prefsStore.get();
+  if (canSwap(p)) changeDirection(swap(p));
+});
+window.addEventListener("pagehide", () => gate.invalidate("closed"));
+
 // ──────────── View transitions ────────────
 const SECTIONS = ["empty", "loading", "error", "result", "history"];
 function show(section) {
@@ -132,6 +223,7 @@ els.envProd.addEventListener("change", () => onEnvChange("production"));
 els.envLocal.addEventListener("change", () => onEnvChange("local"));
 
 els.settingsBtn.addEventListener("click", () => {
+  if (isLoading()) invalidateInFlight("settings");
   els.settings.classList.toggle("hidden");
 });
 
@@ -177,10 +269,20 @@ function setActiveAction(action, language = null) {
 document.querySelectorAll(".solar-action").forEach((btn) => {
   btn.addEventListener("click", () => {
     const action = btn.dataset.action;
-    const language = btn.dataset.language || "auto";
+    const language = action === "translate" ? prefsStore.get().target : btn.dataset.language || "auto";
     setActiveAction(action, language);
     // If a request is currently displayed, re-run with the new action
     if (lastRequest) {
+      if (action === "translate") {
+        // TRANSLATE-R1: the panel translate uses the saved direction
+        const built = buildTranslateRequest(lastRequest, prefsStore.direction());
+        if (built.blocked) {
+          if (built.reason === "SAME_LANGUAGE") setDirHint("Исходный и целевой язык совпадают");
+          return;
+        }
+        runProcess(built.request);
+        return;
+      }
       runProcess({
         ...lastRequest,
         action,
@@ -193,6 +295,7 @@ document.querySelectorAll(".solar-action").forEach((btn) => {
 // ──────────── Process flow ────────────
 async function runProcess(req) {
   ttsStop();
+  const token = gate.next();
   lastRequest = req;
   // Reflect BOTH action and language in the action bar so the highlighted
   // button always matches what is actually running (translate-first invariant).
@@ -202,18 +305,18 @@ async function runProcess(req) {
 
   try {
     const resp = await processText(req);
+    const entry = historyEntry(req, resp, extractPreview(resp.result, req.action));
+    if (!gate.isCurrent(token)) {
+      // Stale answer: exactly one local history entry; no UI, no TTS.
+      await queueHistory(entry);
+      return;
+    }
     lastResponse = resp;
     renderResult(req, resp);
-    // ── Save to history ──
-    await addToHistory({
-      document_id: resp.document_id,
-      action: req.action,
-      language: req.language,
-      url: req.url,
-      preview: extractPreview(resp.result, req.action),
-      provider: resp.provider,
-    });
+    // ── Save to history (one entry; language = the result's actual target) ──
+    await queueHistory(entry);
   } catch (e) {
+    if (!gate.isCurrent(token)) return; // stale error: not shown
     renderError(e);
   }
 }
@@ -233,9 +336,20 @@ function extractPreview(result, action) {
 
 function renderResult(req, resp) {
   ttsStop();
+  shownRequest = req;
   els.resultAction.textContent = resp.action;
   els.resultProvider.textContent = resp.provider ? `${resp.provider}/${resp.model}` : "—";
   els.resultDuration.textContent = resp.duration_ms ? `${resp.duration_ms} ms` : "";
+  if (dirEls.direction) {
+    const d = directionOf(req, resp); // the result's actual direction, not the UI setting
+    dirEls.direction.textContent = d;
+    dirEls.direction.classList.toggle("hidden", !d);
+  }
+  if (dirEls.note) {
+    const same = req.action === "translate" && looksUntranslated(req.text, resp.result?.translation);
+    dirEls.note.textContent = same ? "Похоже, текст уже на выбранном языке" : "";
+    dirEls.note.classList.toggle("hidden", !same);
+  }
 
   els.resultBody.innerHTML = "";
   if (req.action === "summarize" && resp.result?.summary) {
@@ -422,6 +536,7 @@ function flashButton(btn, text, state = "ok") {
 // ──────────── History ────────────
 els.historyBtn.addEventListener("click", async () => {
   ttsStop();
+  invalidateInFlight("history");
   if (!els.history.classList.contains("hidden")) {
     show(lastResponse ? "result" : "empty");
     return;
@@ -472,10 +587,12 @@ async function renderHistory() {
 
 async function replayFromHistory(documentId) {
   ttsStop();
+  const token = gate.next();
   // Re-fetch the document from Core to show full result
   try {
     const { getDocument } = await import("../lib/api.js");
     const doc = await getDocument(documentId);
+    if (!gate.isCurrent(token)) return; // stale replay: ignored
     const lastAction = doc.actions?.[0];
     lastRequest = {
       text: doc.selected_text || "",
@@ -494,6 +611,7 @@ async function replayFromHistory(documentId) {
     };
     renderResult(lastRequest, lastResponse);
   } catch (e) {
+    if (!gate.isCurrent(token)) return;
     renderError(e);
   }
 }
@@ -550,8 +668,11 @@ chrome.runtime.onMessage.addListener((msg) => {
 (async function init() {
   await loadSettings();
   await refreshHealth();
+  fillLangSelects();
+  await prefsStore.load(); // a slow read never overrides a choice made meanwhile
+  renderDirection();
   // Translate-first invariant: the action bar shows Translate active on open,
   // before any pending request is processed.
-  setActiveAction("translate", "ru");
+  setActiveAction("translate", prefsStore.get().target);
   await checkPending();
 })();

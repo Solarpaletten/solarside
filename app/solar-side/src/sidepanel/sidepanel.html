@@ -35,6 +35,14 @@
       </button>
     </section>
 
+    <!-- ─── Translate direction (TRANSLATE-R1): saved per profile; swap never auto-translates ─── -->
+    <section class="solar-translate-dir" role="group" aria-label="Направление перевода">
+      <select id="solar-translate-source" aria-label="Исходный язык"></select>
+      <button type="button" id="solar-translate-swap" class="solar-btn solar-swap-btn" aria-label="Поменять языки местами">⇄</button>
+      <select id="solar-translate-target" aria-label="Язык перевода"></select>
+      <p id="solar-translate-hint" class="solar-translate-hint hidden" aria-live="polite"></p>
+    </section>
+
     <!-- ─── Settings panel (hidden by default) ─── -->
     <section id="solar-settings" class="solar-settings hidden">
       <div class="solar-env-toggle" role="radiogroup" aria-label="Backend environment">
@@ -107,7 +115,9 @@
         <span id="solar-result-action" class="solar-pill"></span>
         <span id="solar-result-provider" class="solar-pill solar-pill-muted"></span>
         <span id="solar-result-duration" class="solar-pill solar-pill-muted"></span>
+        <span id="solar-result-direction" class="solar-pill hidden"></span>
       </div>
+      <p id="solar-result-note" class="solar-translate-hint hidden" aria-live="polite"></p>
 
       <!-- ─── TTS controls (TTS-APPLY-001): no autoplay ─── -->
       <div id="solar-tts" class="solar-tts hidden" role="group" aria-label="Озвучка">

@@ -433,7 +433,20 @@
       closeMenu();
       return;
     }
-    runAction("translate", "ru");
+    savedTargetLanguage().then((target) => runAction("translate", target));
+  }
+
+  // TRANSLATE-R1: the primary click follows the target saved in the side panel
+  // (chrome.storage.local "translatePrefs"); anything invalid or unreadable → "ru".
+  // Quick-menu entries, the context menu and Air keep their own explicit rules.
+  async function savedTargetLanguage() {
+    try {
+      const got = await chrome.storage.local.get("translatePrefs");
+      const t = got && got.translatePrefs && got.translatePrefs.target;
+      return t === "ru" || t === "en" || t === "de" ? t : "ru";
+    } catch (_) {
+      return "ru";
+    }
   }
 
   async function runAction(action, language) {
