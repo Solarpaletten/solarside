@@ -16,6 +16,7 @@ import {
   onHistoryChange,
 } from "../lib/history.js";
 import { MSG } from "../lib/messages.js";
+import { initTtsControls } from "../lib/tts-controls.js";
 
 // ──────────── DOM refs ────────────
 const $ = (id) => document.getElementById(id);
@@ -63,6 +64,19 @@ let lastRequest = null;
 let lastResponse = null;
 let activeAction = "translate";
 let activeLanguage = "ru";
+
+// ──────────── TTS (TTS-APPLY-001: browser-first, local voices, no autoplay) ────────────
+const tts = initTtsControls({
+  root: $("solar-tts"),
+  settingsRoot: $("solar-tts-settings"),
+  engine: globalThis.speechSynthesis || null,
+  makeUtterance: (text) => new SpeechSynthesisUtterance(text),
+  storage: chrome.storage.local,
+});
+function ttsStop() {
+  tts.stop();
+}
+window.addEventListener("pagehide", ttsStop);
 
 // ──────────── View transitions ────────────
 const SECTIONS = ["empty", "loading", "error", "result", "history"];
@@ -178,6 +192,7 @@ document.querySelectorAll(".solar-action").forEach((btn) => {
 
 // ──────────── Process flow ────────────
 async function runProcess(req) {
+  ttsStop();
   lastRequest = req;
   // Reflect BOTH action and language in the action bar so the highlighted
   // button always matches what is actually running (translate-first invariant).
@@ -217,6 +232,7 @@ function extractPreview(result, action) {
 }
 
 function renderResult(req, resp) {
+  ttsStop();
   els.resultAction.textContent = resp.action;
   els.resultProvider.textContent = resp.provider ? `${resp.provider}/${resp.model}` : "—";
   els.resultDuration.textContent = resp.duration_ms ? `${resp.duration_ms} ms` : "";
@@ -241,6 +257,13 @@ function renderResult(req, resp) {
     els.sourceUrl.style.display = "";
   } else {
     els.sourceUrl.style.display = "none";
+  }
+  if (req.action === "translate" && resp.result?.translation) {
+    tts.show(resp.result.translation, resp.result?.target_language || req.language);
+  } else if (req.action === "summarize" && resp.result?.summary) {
+    tts.show(resp.result.summary, resp.result?.language || req.language);
+  } else {
+    tts.hide();
   }
   show("result");
 }
@@ -273,6 +296,7 @@ function renderEntities(entities) {
 
 // ──────────── Error rendering ────────────
 function renderError(e) {
+  ttsStop();
   let title = "Something went wrong";
   let hint = "";
   let msg = "";
@@ -397,6 +421,7 @@ function flashButton(btn, text, state = "ok") {
 
 // ──────────── History ────────────
 els.historyBtn.addEventListener("click", async () => {
+  ttsStop();
   if (!els.history.classList.contains("hidden")) {
     show(lastResponse ? "result" : "empty");
     return;
@@ -446,6 +471,7 @@ async function renderHistory() {
 }
 
 async function replayFromHistory(documentId) {
+  ttsStop();
   // Re-fetch the document from Core to show full result
   try {
     const { getDocument } = await import("../lib/api.js");

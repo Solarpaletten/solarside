@@ -449,3 +449,66 @@ html, body {
   color: #555;
   letter-spacing: 0.04em;
 }
+
+/* ──────── TTS (TTS-APPLY-001) ──────── */
+.solar-tts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.solar-tts-btn {
+  min-width: 36px;
+  padding: 6px 10px;
+}
+.solar-tts-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.solar-tts-btn:focus-visible {
+  outline: 2px solid #ff7a00;
+  outline-offset: 2px;
+}
+.solar-tts-btn[aria-pressed="true"] {
+  border-color: #ff7a00;
+  color: #ffb070;
+}
+.solar-tts-status {
+  font-size: 12px;
+  color: #999;
+  margin-left: 4px;
+}
+.solar-tts-settings {
+  border: 1px solid #2a2a2f;
+  border-radius: 7px;
+  padding: 10px 12px 2px;
+  margin: 14px 0 0;
+}
+.solar-tts-settings legend {
+  font-size: 12px;
+  color: #ccc;
+  padding: 0 4px;
+}
+.solar-tts-settings select {
+  display: block;
+  width: 100%;
+  padding: 7px 8px;
+  margin-top: 4px;
+  background: #0e0e10;
+  border: 1px solid #2a2a2f;
+  color: #fff;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.solar-tts-settings input[type="range"] {
+  display: inline-block;
+  width: 70%;
+  vertical-align: middle;
+  accent-color: #ff7a00;
+}
+.solar-tts-settings output {
+  font-size: 12px;
+  color: #ddd;
+  margin-left: 6px;
+}
