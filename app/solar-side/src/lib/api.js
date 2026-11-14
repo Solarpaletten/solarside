@@ -122,3 +122,36 @@ export async function executeConnectorAction({ connector, action, payload, docum
 export async function checkHealth() {
   return request("/v1/health");
 }
+
+// CONVERSATION-R0 — POST /v1/stt, multipart audio of ONE utterance.
+// Additive: the helpers above are unchanged. The browser sets the multipart
+// boundary, so no Content-Type header is sent. An AbortError (Cancel) is
+// re-thrown as-is so the caller can tell it from a network failure.
+export async function transcribeAudio(blob, { language, signal } = {}) {
+  const { baseUrl, apiKey } = await getSettings();
+  const url = baseUrl.replace(/\/+$/, "") + "/v1/stt";
+  const type = (blob && blob.type) || "audio/webm";
+  const form = new FormData();
+  form.append("audio", blob, type.includes("ogg") ? "utterance.ogg" : "utterance.webm");
+  if (language) form.append("language", language);
+
+  let response;
+  try {
+    response = await fetch(url, { method: "POST", headers: { "X-API-Key": apiKey }, body: form, signal });
+  } catch (e) {
+    if (e && e.name === "AbortError") throw e;
+    throw new ApiError(`Cannot reach Solar Core at ${baseUrl}. Is the server running?`, 0, { cause: e });
+  }
+  const text = await response.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { raw: text };
+  }
+  if (!response.ok) {
+    const message = data?.message || data?.detail?.message || data?.detail || `HTTP ${response.status}`;
+    throw new ApiError(message, response.status, data);
+  }
+  return data;
+}

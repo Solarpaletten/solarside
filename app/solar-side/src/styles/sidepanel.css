@@ -551,3 +551,81 @@ html, body {
   font-size: 12px;
   color: #ffb070;
 }
+
+/* ──────── Voice (CONVERSATION-R0) ──────── */
+.solar-voice {
+  padding: 8px 16px 10px;
+  border-bottom: 1px solid #222226;
+  background: #101013;
+}
+.solar-voice-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.solar-voice-start, .solar-voice-stop, .solar-voice-cancel { min-width: 96px; }
+.solar-voice-stop { border-color: #ff5e00; color: #fff; }
+.solar-voice-timer { font-size: 12px; color: #ff6a5e; font-variant-numeric: tabular-nums; }
+.solar-voice-status { margin: 6px 0 0; font-size: 12px; color: #bbb; min-height: 1em; }
+.solar-voice-status.is-err { color: #ff8a80; }
+.solar-voice-transcript { margin: 4px 0 0; font-size: 13px; color: #e6e6e6; }
+.solar-voice-notice { margin: 6px 0 0; font-size: 11px; color: #777; line-height: 1.4; }
+.solar-voice-start:focus-visible, .solar-voice-stop:focus-visible, .solar-voice-cancel:focus-visible {
+  outline: 2px solid #ff7a00;
+  outline-offset: 2px;
+}
+.solar-voice-device-label select {
+  width: 100%;
+  padding: 6px 8px;
+  background: #0e0e10;
+  border: 1px solid #2a2a2f;
+  color: #fff;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+/* ── Conversation Live L1 (CL-07) ───────────────────────────────────────── */
+body.conv-mode .solar-action-bar,
+body.conv-mode .solar-translate-dir,
+body.conv-mode #solar-voice,
+body.conv-mode #solar-empty,
+body.conv-mode #solar-loading,
+body.conv-mode #solar-error,
+body.conv-mode #solar-result,
+body.conv-mode #solar-history { display: none !important; }
+.solar-icon-btn.is-active { outline: 2px solid currentColor; outline-offset: 1px; }
+.solar-conv { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 0; min-height: calc(100vh - 70px); box-sizing: border-box; }
+.solar-conv.hidden { display: none; }
+.solar-conv-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.solar-conv-head strong { margin-right: auto; }
+.solar-conv-auto { font-size: 12px; display: inline-flex; gap: 4px; align-items: center; }
+.solar-conv-gate { margin: 0; font-size: 12px; }
+.solar-conv-gate.is-ok { color: #3fb950; }
+.solar-conv-gate.is-err { color: #e5484d; font-weight: 600; }
+.solar-conv-note { margin: 0; font-size: 11px; opacity: 0.7; line-height: 1.35; }
+.solar-conv-sides { display: flex; flex-direction: column; gap: 4px; }
+.solar-conv-side { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 12px; }
+.solar-conv-side .solar-conv-who { font-weight: 600; min-width: 7.5em; }
+.solar-conv-side select { max-width: 7.5em; font-size: 12px; }
+.solar-conv-side select.solar-conv-mic-sel { max-width: 11em; }
+.solar-conv-feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; overflow-y: auto; max-height: 52vh; }
+.solar-conv-empty { margin: 0; font-size: 12px; opacity: 0.6; }
+.solar-conv-empty.hidden { display: none; }
+.solar-conv-entry { border-radius: 10px; padding: 8px 10px; background: rgba(128, 128, 128, 0.10); border-left: 3px solid #f0883e; }
+.solar-conv-entry[data-side="b"] { border-left-color: #58a6ff; background: rgba(88, 166, 255, 0.08); }
+.solar-conv-entry-head { font-size: 11px; opacity: 0.75; display: flex; gap: 6px; flex-wrap: wrap; }
+.solar-conv-entry-orig { margin: 4px 0 2px; white-space: pre-wrap; }
+.solar-conv-entry-tr { margin: 2px 0 4px; white-space: pre-wrap; font-weight: 600; }
+.solar-conv-entry.is-stale .solar-conv-entry-tr { opacity: 0.55; text-decoration: line-through dotted; }
+.solar-conv-entry-msg { margin: 2px 0; font-size: 12px; opacity: 0.85; }
+.solar-conv-entry-msg.is-err { color: #e5484d; opacity: 1; }
+.solar-conv-entry textarea { width: 100%; box-sizing: border-box; min-height: 3.5em; font: inherit; padding: 6px; border-radius: 6px; border: 1px solid rgba(128, 128, 128, 0.45); background: transparent; color: inherit; }
+.solar-conv-entry-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.solar-conv-entry-actions .solar-btn { padding: 2px 8px; font-size: 12px; }
+.solar-conv-limit { font-size: 12px; padding: 6px 8px; border-radius: 6px; background: rgba(240, 136, 62, 0.15); }
+.solar-conv-limit.hidden { display: none; }
+.solar-conv-bar { position: sticky; bottom: 0; padding: 8px 0 10px; background: inherit; background-color: var(--bg, #0d1117); border-top: 1px solid rgba(128, 128, 128, 0.3); display: flex; flex-direction: column; gap: 4px; }
+.solar-conv-bar-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.solar-conv-bar-btns .solar-btn[aria-pressed="true"] { outline: 2px solid #e5484d; }
+.solar-conv-bar-info { display: flex; gap: 10px; align-items: center; font-size: 12px; }
+.solar-conv-chars { margin-left: auto; opacity: 0.7; }
+.solar-conv-chars.is-over { color: #f0883e; opacity: 1; font-weight: 600; }
+.solar-conv-meter { width: 90px; height: 8px; border-radius: 4px; background: rgba(128, 128, 128, 0.25); overflow: hidden; display: inline-block; }
+.solar-conv-meter.hidden { display: none; }
+.solar-conv-meter > span { display: block; height: 100%; width: 0; background: #3fb950; transition: width 80ms linear; }

@@ -7,6 +7,8 @@ import {
   setSettings,
   ENDPOINTS,
   ApiError,
+  transcribeAudio,
+  translateAir,
 } from "../lib/api.js";
 import {
   getHistory,
@@ -28,6 +30,9 @@ import {
 } from "../lib/translate-prefs.js";
 import { createRequestGate } from "../lib/request-gate.js";
 import { buildTranslateRequest, directionOf, historyEntry, createHistoryQueue } from "../lib/translate-flow.js";
+import { createVoiceRecorder, VoiceError, VOICE_LIMITS } from "../lib/voice-recorder.js";
+import { createVoiceFlow, VOICE_STATES, VOICE_MESSAGES } from "../lib/voice-flow.js";
+import { createConversation, CONV_LANGS, CONV_SRC_AUTO, CONV_FEED_LIMIT, CONV_FEED_HINT, CONV_MESSAGES, probeStt, transcriptText } from "../lib/conversation.js";
 
 // ──────────── DOM refs ────────────
 const $ = (id) => document.getElementById(id);
@@ -169,6 +174,107 @@ dirEls.swap?.addEventListener("click", () => {
 });
 window.addEventListener("pagehide", () => gate.invalidate("closed"));
 
+// ──────────── Voice (CONVERSATION-R0): microphone → /v1/stt → Translate R1 ────────────
+// Start / Stop / Cancel (no hold-to-talk). Stop processes the utterance, Cancel
+// discards it. Translation reuses runProcess() unchanged; TTS stays manual.
+const voiceEls = {
+  start: $("solar-voice-start"),
+  stop: $("solar-voice-stop"),
+  cancel: $("solar-voice-cancel"),
+  timer: $("solar-voice-timer"),
+  status: $("solar-voice-status"),
+  transcript: $("solar-voice-transcript"),
+  device: $("solar-voice-device"),
+};
+const VOICE_PREFS_KEY = "voicePrefs";
+let voiceDeviceId = "";
+let voiceFlow = null;
+const voiceRecorder = createVoiceRecorder({
+  mediaDevices: navigator.mediaDevices,
+  MediaRecorderCtor: globalThis.MediaRecorder,
+  onEvent: (ev) => voiceFlow && voiceFlow.onRecorderEvent(ev),
+});
+function fmtVoiceTime(ms) {
+  const s = Math.floor((ms || 0) / 1000);
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+function renderVoice(state, info = {}) {
+  if (!voiceEls.start) return;
+  const busy = [VOICE_STATES.REQUESTING, VOICE_STATES.RECORDING, VOICE_STATES.TRANSCRIBING, VOICE_STATES.TRANSLATING].includes(state);
+  voiceEls.start.classList.toggle("hidden", busy);
+  voiceEls.stop.classList.toggle("hidden", state !== VOICE_STATES.RECORDING);
+  voiceEls.cancel.classList.toggle("hidden", !busy);
+  voiceEls.timer.classList.toggle("hidden", state !== VOICE_STATES.RECORDING);
+  if (state === VOICE_STATES.RECORDING) {
+    voiceEls.timer.textContent = `● ${fmtVoiceTime(info.ms)} / ${fmtVoiceTime(VOICE_LIMITS.maxMs)}`;
+    if (info.tick) return;
+  }
+  let msg = VOICE_MESSAGES[state] || "";
+  if (state === VOICE_STATES.ERROR) msg = VOICE_MESSAGES[info.code] || VOICE_MESSAGES.unknown;
+  if (state === VOICE_STATES.IDLE) msg = info.code === "cancelled" ? VOICE_MESSAGES.cancelled : "";
+  if (state === VOICE_STATES.TRANSCRIBING && (info.notice === "limit_time" || info.notice === "limit_size")) {
+    msg = `${VOICE_MESSAGES[info.notice]} · ${VOICE_MESSAGES.transcribing}`;
+  }
+  voiceEls.status.textContent = msg;
+  voiceEls.status.classList.toggle("is-err", state === VOICE_STATES.ERROR);
+  if (state === VOICE_STATES.REQUESTING) voiceEls.transcript.classList.add("hidden");
+  if (info.transcript) {
+    voiceEls.transcript.textContent = `Распознано: ${info.transcript}`;
+    voiceEls.transcript.classList.remove("hidden");
+  }
+}
+voiceFlow = createVoiceFlow({
+  recorder: voiceRecorder,
+  transcribe: (blob, opts) => transcribeAudio(blob, opts),
+  translate: (text) => {
+    const built = buildTranslateRequest({ text, url: null }, prefsStore.direction());
+    if (built.blocked) throw new VoiceError(built.reason === "SAME_LANGUAGE" ? "same_language" : "empty_transcript");
+    return runProcess(built.request);
+  },
+  cancelTranslate: () => invalidateInFlight("voice-cancel"),
+  getDirection: () => prefsStore.direction(),
+  onState: renderVoice,
+});
+async function refreshVoiceDevices() {
+  if (!voiceEls.device || !navigator.mediaDevices?.enumerateDevices) return;
+  let inputs = [];
+  try {
+    inputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput" && d.deviceId && d.deviceId !== "default");
+  } catch { /* no list available */ }
+  voiceEls.device.textContent = "";
+  const def = document.createElement("option");
+  def.value = "";
+  def.textContent = "Микрофон по умолчанию";
+  voiceEls.device.append(def);
+  inputs.forEach((d, i) => {
+    const o = document.createElement("option");
+    o.value = d.deviceId;
+    o.textContent = d.label || `Микрофон ${i + 1}`;
+    voiceEls.device.append(o);
+  });
+  if (voiceDeviceId && !inputs.some((d) => d.deviceId === voiceDeviceId)) voiceDeviceId = "";
+  voiceEls.device.value = voiceDeviceId;
+}
+async function loadVoicePrefs() {
+  try {
+    const stored = (await chrome.storage.local.get(VOICE_PREFS_KEY))[VOICE_PREFS_KEY];
+    voiceDeviceId = stored && stored.v === 1 && typeof stored.deviceId === "string" ? stored.deviceId : "";
+  } catch { voiceDeviceId = ""; }
+}
+voiceEls.device?.addEventListener("change", () => {
+  voiceDeviceId = voiceEls.device.value || "";
+  chrome.storage.local.set({ [VOICE_PREFS_KEY]: { v: 1, deviceId: voiceDeviceId } });
+});
+navigator.mediaDevices?.addEventListener?.("devicechange", () => { refreshVoiceDevices(); });
+voiceEls.start?.addEventListener("click", () => {
+  if (sameLanguageBlocked(prefsStore.get())) { renderVoice(VOICE_STATES.ERROR, { code: "same_language" }); return; }
+  ttsStop();
+  voiceFlow.start({ deviceId: voiceDeviceId || undefined }).then((ok) => { if (ok) refreshVoiceDevices(); });
+});
+voiceEls.stop?.addEventListener("click", () => { voiceFlow.stop(); });
+voiceEls.cancel?.addEventListener("click", () => voiceFlow.cancel("cancelled"));
+window.addEventListener("pagehide", () => voiceFlow.cancel("panel_closed"));
+
 // ──────────── View transitions ────────────
 const SECTIONS = ["empty", "loading", "error", "result", "history"];
 function show(section) {
@@ -223,6 +329,7 @@ els.envProd.addEventListener("change", () => onEnvChange("production"));
 els.envLocal.addEventListener("change", () => onEnvChange("local"));
 
 els.settingsBtn.addEventListener("click", () => {
+  voiceFlow.cancel("settings");
   if (isLoading()) invalidateInFlight("settings");
   els.settings.classList.toggle("hidden");
 });
@@ -535,6 +642,7 @@ function flashButton(btn, text, state = "ok") {
 
 // ──────────── History ────────────
 els.historyBtn.addEventListener("click", async () => {
+  voiceFlow.cancel("history");
   ttsStop();
   invalidateInFlight("history");
   if (!els.history.classList.contains("hidden")) {
@@ -671,8 +779,290 @@ chrome.runtime.onMessage.addListener((msg) => {
   fillLangSelects();
   await prefsStore.load(); // a slow read never overrides a choice made meanwhile
   renderDirection();
+  await loadVoicePrefs();
+  await refreshVoiceDevices();
   // Translate-first invariant: the action bar shows Translate active on open,
   // before any pending request is processed.
   setActiveAction("translate", prefsStore.get().target);
   await checkPending();
 })();
+
+// ──────────── Conversation Live L1 (CL-07 D1–D7, L1 scope) ────────────
+// One vertical feed (A = me, B = partner), one microphone at a time, per-side
+// microphone (D5), automatic translation after STT (D1, switchable), partner source
+// «Авто» with «≈» estimate (D6), 5000-char threshold → full screen (D4), STT gate.
+const convEls = {
+  root: $("solar-conv"), btn: $("solar-conv-btn"), auto: $("solar-conv-auto"), copyAll: $("solar-conv-copyall"),
+  full: $("solar-conv-full"), gate: $("solar-conv-gate"), feed: $("solar-conv-feed"), empty: $("solar-conv-empty"),
+  limit: $("solar-conv-limit"), recA: $("solar-conv-rec-a"), recB: $("solar-conv-rec-b"), stop: $("solar-conv-stop"),
+  cancel: $("solar-conv-cancel"), timer: $("solar-conv-timer"), meter: $("solar-conv-meter"), chars: $("solar-conv-chars"),
+  status: $("solar-conv-status"),
+};
+const CONV_WHO = { a: "🙂 Я", b: "🗣 Собеседник" };
+const CONV_TTS_LANG = { ru: "ru-RU", de: "de-DE", en: "en-US", pl: "pl-PL", lt: "lt-LT" };
+const CONV_MICS_KEY = "convMics";
+const CONV_SESSION_KEY = "solarConvFeed";
+const convSide = {};
+for (const side of ["a", "b"]) {
+  const row = convEls.root.querySelector(`.solar-conv-side[data-side="${side}"]`);
+  convSide[side] = { src: row.querySelector('[data-k="src"]'), tgt: row.querySelector('[data-k="tgt"]'), mic: row.querySelector('[data-k="mic"]') };
+}
+let convMode = false;
+let convMics = { a: "", b: "" };
+let convGateOk = false;
+let conv = null;
+let convLast = null;
+const convNodes = new Map();   // entry id → DOM refs
+// ── level meter: tap the stream the recorder opens (no second getUserMedia) ──
+let meter = null;
+function meterStop() {
+  if (!meter) return;
+  cancelAnimationFrame(meter.raf);
+  try { meter.src.disconnect(); } catch { /* ignore */ }
+  try { meter.ctx.close(); } catch { /* ignore */ }
+  meter = null;
+  convEls.meter.classList.add("hidden");
+}
+function meterStart(stream) {
+  meterStop();
+  const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
+  if (!AC || !stream) return;
+  try {
+    const ctx = new AC();
+    const src = ctx.createMediaStreamSource(stream);
+    const an = ctx.createAnalyser(); an.fftSize = 512;
+    src.connect(an);
+    const buf = new Uint8Array(an.fftSize);
+    meter = { ctx, src, raf: 0 };
+    const bar = convEls.meter.firstElementChild;
+    convEls.meter.classList.remove("hidden");
+    const tick = () => {
+      if (!meter) return;
+      an.getByteTimeDomainData(buf);
+      let sum = 0; for (const v of buf) { const d = (v - 128) / 128; sum += d * d; }
+      bar.style.width = `${Math.min(100, Math.round(Math.sqrt(sum / buf.length) * 400))}%`;
+      meter.raf = requestAnimationFrame(tick);
+    };
+    tick();
+  } catch { meterStop(); }
+}
+const convMediaDevices = navigator.mediaDevices ? {
+  getUserMedia: (c) => navigator.mediaDevices.getUserMedia(c).then((s) => { meterStart(s); return s; }),
+} : undefined;
+const convRecorder = createVoiceRecorder({
+  mediaDevices: convMediaDevices,
+  MediaRecorderCtor: globalThis.MediaRecorder,
+  onEvent: (ev) => conv && conv.onRecorderEvent(ev),
+});
+function convSpeechStop() { try { globalThis.speechSynthesis?.cancel(); } catch { /* ignore */ } ttsStop(); }
+function convSpeak(text, lang) {
+  const synth = globalThis.speechSynthesis;
+  if (!synth || !text) return;
+  convSpeechStop();
+  const voice = (synth.getVoices() || []).find((v) => v.lang && v.lang.toLowerCase().startsWith(lang));
+  if (!voice) { convEls.status.textContent = `Нет голоса для ${CONV_TTS_LANG[lang] || lang} в системе — текст можно скопировать`; return; }
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = CONV_TTS_LANG[lang] || lang; u.voice = voice;
+  synth.speak(u);
+}
+function convFillLang(sel, value, withAuto) {
+  sel.textContent = "";
+  if (withAuto) { const o = document.createElement("option"); o.value = CONV_SRC_AUTO; o.textContent = "Авто"; sel.append(o); }
+  for (const l of CONV_LANGS) { const o = document.createElement("option"); o.value = l.code; o.textContent = l.label; sel.append(o); }
+  sel.value = value;
+}
+async function convFillMics() {
+  let inputs = [];
+  try { inputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput" && d.deviceId && d.deviceId !== "default"); } catch { /* none */ }
+  for (const side of ["a", "b"]) {
+    const sel = convSide[side].mic;
+    sel.textContent = "";
+    const def = document.createElement("option"); def.value = ""; def.textContent = "🎙 по умолчанию"; sel.append(def);
+    inputs.forEach((d, i) => { const o = document.createElement("option"); o.value = d.deviceId; o.textContent = `🎙 ${d.label || "Микрофон " + (i + 1)}`; sel.append(o); });
+    if (convMics[side] && !inputs.some((d) => d.deviceId === convMics[side])) convMics[side] = "";
+    sel.value = convMics[side];
+  }
+}
+async function convCheckGate() {
+  convEls.gate.className = "solar-conv-gate";
+  convEls.gate.textContent = "Проверяю распознавание речи…";
+  let r = { ok: false, code: "unknown" };
+  let base = "";
+  try {
+    const { baseUrl, apiKey } = await getSettings();
+    base = baseUrl;
+    r = await probeStt({ baseUrl, apiKey });
+  } catch { /* keep unknown */ }
+  convGateOk = r.ok;
+  if (r.ok) { convEls.gate.textContent = `● STT API доступен · ${base}`; convEls.gate.classList.add("is-ok"); }
+  else { convEls.gate.textContent = `⚠ ${CONV_MESSAGES[r.code] || CONV_MESSAGES.unknown} (${base || "Core URL не задан"})`; convEls.gate.classList.add("is-err"); }
+  if (convLast) convRender(convLast);
+  return r.ok;
+}
+function convFmtTime(ts) { const d = new Date(ts); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; }
+function convEntryNode(e) {
+  const li = document.createElement("li");
+  li.className = "solar-conv-entry"; li.dataset.side = e.side;
+  li.innerHTML = `
+    <div class="solar-conv-entry-head"><span data-k="who"></span><span data-k="time"></span><span data-k="lang"></span><span data-k="meta"></span></div>
+    <div data-k="orig" class="solar-conv-entry-orig"></div>
+    <textarea data-k="edit" class="hidden" rows="3"></textarea>
+    <div data-k="tr" class="solar-conv-entry-tr"></div>
+    <p data-k="msg" class="solar-conv-entry-msg"></p>
+    <div class="solar-conv-entry-actions">
+      <button type="button" data-k="speak" class="solar-btn">▶</button>
+      <button type="button" data-k="copy" class="solar-btn">⧉</button>
+      <button type="button" data-k="editbtn" class="solar-btn">✎</button>
+      <button type="button" data-k="translate" class="solar-btn hidden">Перевести →</button>
+    </div>`;
+  const q = (k) => li.querySelector(`[data-k="${k}"]`);
+  const n = { li };
+  for (const k of ["who", "time", "lang", "meta", "orig", "edit", "tr", "msg", "speak", "copy", "editbtn", "translate"]) n[k] = q(k);
+  n.editing = false;
+  n.editbtn.addEventListener("click", () => {
+    n.editing = !n.editing;
+    const v = conv.view().entries.find((x) => x.id === e.id);
+    if (n.editing && v) n.edit.value = v.original;
+    convRender(conv.view());
+    if (n.editing) n.edit.focus();
+  });
+  n.edit.addEventListener("input", () => conv.editEntry(e.id, n.edit.value));
+  n.translate.addEventListener("click", () => conv.translateEntry(e.id));
+  n.copy.addEventListener("click", () => { const v = conv.view().entries.find((x) => x.id === e.id); if (v && v.translation) navigator.clipboard.writeText(v.translation).catch(() => {}); });
+  n.speak.addEventListener("click", () => { const v = conv.view().entries.find((x) => x.id === e.id); if (v) convSpeak(v.translation, v.tgt); });
+  convNodes.set(e.id, n);
+  return n;
+}
+function convRender(v) {
+  convLast = v;
+  if (!convEls.root) return;
+  const nearBottom = convEls.feed.scrollHeight - convEls.feed.scrollTop - convEls.feed.clientHeight < 60;
+  const ids = new Set(v.entries.map((e) => e.id));
+  for (const [id, n] of convNodes) if (!ids.has(id)) { n.li.remove(); convNodes.delete(id); }
+  let appended = false;
+  for (const e of v.entries) {
+    let n = convNodes.get(e.id);
+    if (!n) { n = convEntryNode(e); convEls.feed.append(n.li); appended = true; }
+    n.who.textContent = CONV_WHO[e.side];
+    n.time.textContent = convFmtTime(e.ts);
+    const srcLabel = e.src === CONV_SRC_AUTO ? (e.langEst ? `≈ ${e.langEst}` : "авто") : e.src;
+    n.lang.textContent = `${srcLabel} → ${e.tgt}`;
+    n.meta.textContent = e.provider ? `${e.provider}${e.model ? " · " + e.model : ""}` : "";
+    if (e.status === "transcribing") { n.orig.textContent = "Распознаю речь…"; n.orig.style.opacity = "0.6"; }
+    else { n.orig.textContent = e.original; n.orig.style.opacity = ""; }
+    n.orig.classList.toggle("hidden", n.editing);
+    n.edit.classList.toggle("hidden", !n.editing);
+    if (n.editing && document.activeElement !== n.edit && n.edit.value !== e.original) n.edit.value = e.original;
+    n.tr.textContent = e.translating ? "Перевожу…" : (e.translation ? `→ ${e.translation}` : "");
+    n.li.classList.toggle("is-stale", e.stale);
+    n.msg.textContent = e.msg;
+    n.msg.classList.toggle("is-err", e.err);
+    const showTranslate = e.status === "ready" && (!v.auto || n.editing || e.stale || e.err || (!e.translation && !e.translating));
+    n.translate.classList.toggle("hidden", !showTranslate);
+    n.translate.disabled = !e.canTranslate;
+    n.speak.disabled = !e.translation; n.copy.disabled = !e.translation;
+    n.editbtn.disabled = e.status !== "ready";
+  }
+  convEls.empty.classList.toggle("hidden", v.entries.length > 0);
+  if (appended || nearBottom) convEls.feed.scrollTop = convEls.feed.scrollHeight;
+  // recording bar
+  const act = v.active; const sv = act ? v.sides[act] : null;
+  for (const [side, btn] of [["a", convEls.recA], ["b", convEls.recB]]) {
+    btn.setAttribute("aria-pressed", String(act === side));
+    btn.disabled = !convGateOk;
+  }
+  const recording = !!sv && sv.phase === "recording";
+  convEls.stop.classList.toggle("hidden", !recording);
+  convEls.cancel.classList.toggle("hidden", !act);
+  convEls.timer.classList.toggle("hidden", !recording);
+  if (recording) convEls.timer.textContent = `● REC ${CONV_WHO[act]} ${fmtVoiceTime(sv.ms)} / ${fmtVoiceTime(VOICE_LIMITS.maxMs)}`;
+  if (!recording && sv?.phase !== "requesting") meterStop();
+  const sideMsg = (sv && sv.msg) || v.sides.a.msg || v.sides.b.msg || "";
+  convEls.status.textContent = sideMsg;
+  convEls.status.classList.toggle("is-err", !!((sv && sv.err) || v.sides.a.err || v.sides.b.err));
+  convEls.chars.textContent = `${v.chars.toLocaleString("ru-RU")} / ${CONV_FEED_LIMIT.toLocaleString("ru-RU")} символов`;
+  convEls.chars.classList.toggle("is-over", v.feedHint);
+  convEls.limit.classList.toggle("hidden", !v.feedHint);
+  convEls.limit.textContent = v.feedFull
+    ? "Стенограмма больше 5 000 символов — откройте «⛶ Экран», запись продолжается."
+    : "Скоро 5 000 символов — для длинной беседы удобнее «⛶ Экран».";
+  convPersistSoon(v);
+}
+let convPersistTimer = 0;
+function convPersistSoon(v) {   // session-only copy for the full-screen tab (chrome.storage.session = memory)
+  clearTimeout(convPersistTimer);
+  convPersistTimer = setTimeout(() => {
+    const entries = v.entries.filter((e) => e.status === "ready").map((e) => ({
+      side: e.side, ts: e.ts, src: e.src, tgt: e.tgt, langEst: e.langEst, original: e.original, translation: e.translation, stale: e.stale,
+    }));
+    try { chrome.storage.session.set({ [CONV_SESSION_KEY]: { v: 1, updated: Date.now(), entries } }); } catch { /* ignore */ }
+  }, 250);
+}
+conv = createConversation({
+  recorder: convRecorder,
+  transcribe: (blob, opts) => transcribeAudio(blob, opts),
+  translate: ({ text, targetLanguage, signal }) => translateAir({ text, targetLanguage, signal }),
+  onChange: convRender,
+  getDeviceId: (side) => convMics[side] || undefined,
+  beforeRecord: convSpeechStop,
+});
+for (const side of ["a", "b"]) {
+  const v0 = conv.view().sides[side];
+  convFillLang(convSide[side].src, v0.src, side === "b");
+  convFillLang(convSide[side].tgt, v0.tgt, false);
+  convSide[side].src.addEventListener("change", () => conv.setLangs(side, { src: convSide[side].src.value }));
+  convSide[side].tgt.addEventListener("change", () => conv.setLangs(side, { tgt: convSide[side].tgt.value }));
+  convSide[side].mic.addEventListener("change", () => {
+    convMics[side] = convSide[side].mic.value || "";
+    chrome.storage.local.set({ [CONV_MICS_KEY]: { v: 1, a: convMics.a, b: convMics.b } });
+  });
+}
+async function convRecord(side) {
+  if (!convGateOk && !(await convCheckGate())) return;
+  const ok = await conv.startRecording(side);
+  if (ok) convFillMics();
+}
+convEls.recA.addEventListener("click", () => convRecord("a"));
+convEls.recB.addEventListener("click", () => convRecord("b"));
+convEls.stop.addEventListener("click", () => { const s = conv.activeSide(); if (s) conv.stop(s); });
+convEls.cancel.addEventListener("click", () => { const s = conv.activeSide(); if (s) conv.cancel(s); });
+convEls.auto.addEventListener("change", () => conv.setAuto(convEls.auto.checked));
+convEls.copyAll.addEventListener("click", () => {
+  const t = transcriptText(conv.view().entries);
+  if (t) navigator.clipboard.writeText(t).catch(() => {});
+});
+convEls.full.addEventListener("click", () => {
+  convPersistSoon(conv.view());
+  try { chrome.tabs.create({ url: chrome.runtime.getURL("src/sidepanel/conversation-full.html") }); } catch { /* ignore */ }
+});
+async function convLoadMics() {
+  try {
+    const st = (await chrome.storage.local.get(CONV_MICS_KEY))[CONV_MICS_KEY];
+    if (st && st.v === 1) convMics = { a: typeof st.a === "string" ? st.a : "", b: typeof st.b === "string" ? st.b : "" };
+  } catch { /* defaults */ }
+  await convFillMics();
+}
+function setConvMode(on) {
+  if (on === convMode) return;
+  convMode = on;
+  if (on) {
+    voiceFlow.cancel("conversation");   // Quick Translate voice never runs in parallel
+    convSpeechStop();
+    els.settings.classList.add("hidden");
+    convLoadMics();
+    convCheckGate();
+  } else {
+    conv.leave();                       // keep usable audio: Stop + STT continues
+  }
+  document.body.classList.toggle("conv-mode", on);
+  convEls.root.classList.toggle("hidden", !on);
+  convEls.btn.classList.toggle("is-active", on);
+  convEls.btn.setAttribute("aria-pressed", String(on));
+}
+convEls.btn?.addEventListener("click", () => setConvMode(!convMode));
+els.historyBtn.addEventListener("click", () => setConvMode(false));
+els.settingsBtn.addEventListener("click", () => { if (convMode) { conv.leave(); convGateOk = false; } });
+els.saveSettings.addEventListener("click", () => { if (convMode) setTimeout(convCheckGate, 300); });
+chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.type === MSG.OPEN_SIDEPANEL && msg.payload) setConvMode(false); });
+window.addEventListener("pagehide", () => { conv.destroy(); meterStop(); });
+convRender(conv.view());

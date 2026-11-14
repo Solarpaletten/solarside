@@ -14,6 +14,7 @@
         <span id="solar-status" class="solar-status">…</span>
       </div>
       <div class="solar-header-actions">
+        <button id="solar-conv-btn" class="solar-icon-btn" title="Conversation" aria-pressed="false">💬</button>
         <button id="solar-history-btn" class="solar-icon-btn" title="History">⌚</button>
         <button id="solar-settings-btn" class="solar-icon-btn" title="Settings">⚙</button>
       </div>
@@ -43,6 +44,62 @@
       <p id="solar-translate-hint" class="solar-translate-hint hidden" aria-live="polite"></p>
     </section>
 
+    <!-- ─── Voice (CONVERSATION-R0): one utterance → STT → Translate R1; no hold-to-talk ─── -->
+    <section id="solar-voice" class="solar-voice" role="group" aria-label="Голосовой перевод">
+      <div class="solar-voice-row">
+        <button type="button" id="solar-voice-start" class="solar-btn solar-btn-primary solar-voice-start">🎤 Говорить</button>
+        <button type="button" id="solar-voice-stop" class="solar-btn solar-voice-stop hidden">■ Стоп</button>
+        <button type="button" id="solar-voice-cancel" class="solar-btn solar-voice-cancel hidden">✕ Отмена</button>
+        <span id="solar-voice-timer" class="solar-voice-timer hidden">● 00:00 / 01:00</span>
+      </div>
+      <p id="solar-voice-status" class="solar-voice-status" aria-live="polite"></p>
+      <p id="solar-voice-transcript" class="solar-voice-transcript hidden"></p>
+      <p class="solar-voice-notice">ⓘ Запись отправляется через Solar Core в OpenAI для распознавания. Solar Side не сохраняет аудио; обработка у провайдера — по условиям OpenAI. Распознанный текст переводится и, как любой перевод, сохраняется в истории.</p>
+    </section>
+
+    <!-- ─── Conversation Live L1 (CL-07): one vertical feed, auto-translate, two microphones ─── -->
+    <section id="solar-conv" class="solar-conv hidden" aria-label="Conversation">
+      <div class="solar-conv-head">
+        <strong>Conversation</strong>
+        <label class="solar-conv-auto"><input type="checkbox" id="solar-conv-auto" checked /> Автоперевод</label>
+        <button type="button" id="solar-conv-copyall" class="solar-link" title="Скопировать весь диалог">⧉ Диалог</button>
+        <button type="button" id="solar-conv-full" class="solar-link" title="Открыть стенограмму на весь экран">⛶ Экран</button>
+      </div>
+      <p id="solar-conv-gate" class="solar-conv-gate" aria-live="polite">Проверяю распознавание речи…</p>
+      <p class="solar-conv-note">Автоперевод: текст каждой реплики сразу отправляется провайдеру перевода. Аудио → Solar Core → OpenAI (распознавание). Реплики хранятся только до закрытия панели; Solar Side аудио не сохраняет.</p>
+      <div class="solar-conv-sides">
+        <div class="solar-conv-side" data-side="a">
+          <span class="solar-conv-who">🙂 Я</span>
+          <select data-k="src" aria-label="Мой язык"></select><span aria-hidden="true">→</span>
+          <select data-k="tgt" aria-label="Перевод для собеседника"></select>
+          <select data-k="mic" class="solar-conv-mic-sel" aria-label="Мой микрофон"></select>
+        </div>
+        <div class="solar-conv-side" data-side="b">
+          <span class="solar-conv-who">🗣 Собеседник</span>
+          <select data-k="src" aria-label="Язык собеседника"></select><span aria-hidden="true">→</span>
+          <select data-k="tgt" aria-label="Перевод для меня"></select>
+          <select data-k="mic" class="solar-conv-mic-sel" aria-label="Микрофон собеседника"></select>
+        </div>
+      </div>
+      <ol id="solar-conv-feed" class="solar-conv-feed" aria-live="polite"></ol>
+      <p id="solar-conv-empty" class="solar-conv-empty">Нажмите «🎤 Я» или «🎤 Собеседник» — реплики появятся здесь.</p>
+      <div id="solar-conv-limit" class="solar-conv-limit hidden"></div>
+      <div class="solar-conv-bar">
+        <div class="solar-conv-bar-btns">
+          <button type="button" id="solar-conv-rec-a" class="solar-btn solar-btn-primary" aria-pressed="false" aria-label="Говорить: я">🎤 Я</button>
+          <button type="button" id="solar-conv-rec-b" class="solar-btn solar-btn-primary" aria-pressed="false" aria-label="Говорить: собеседник">🎤 Собеседник</button>
+          <button type="button" id="solar-conv-stop" class="solar-btn hidden">■ Стоп</button>
+          <button type="button" id="solar-conv-cancel" class="solar-btn hidden">✕</button>
+        </div>
+        <div class="solar-conv-bar-info">
+          <span id="solar-conv-timer" class="solar-voice-timer hidden"></span>
+          <span id="solar-conv-meter" class="solar-conv-meter hidden" aria-hidden="true"><span></span></span>
+          <span id="solar-conv-chars" class="solar-conv-chars"></span>
+        </div>
+        <p id="solar-conv-status" class="solar-voice-status" aria-live="polite"></p>
+      </div>
+    </section>
+
     <!-- ─── Settings panel (hidden by default) ─── -->
     <section id="solar-settings" class="solar-settings hidden">
       <div class="solar-env-toggle" role="radiogroup" aria-label="Backend environment">
@@ -68,6 +125,14 @@
         <button id="solar-test-connection" class="solar-btn">Test</button>
       </div>
       <p id="solar-settings-msg" class="solar-msg"></p>
+
+      <!-- ─── Microphone (CONVERSATION-R0): device id only is stored ─── -->
+      <label class="solar-voice-device-label">
+        Микрофон
+        <select id="solar-voice-device" aria-label="Микрофон">
+          <option value="">Микрофон по умолчанию</option>
+        </select>
+      </label>
 
       <!-- ─── TTS settings (TTS-APPLY-001): local voices only ─── -->
       <fieldset id="solar-tts-settings" class="solar-tts-settings">
