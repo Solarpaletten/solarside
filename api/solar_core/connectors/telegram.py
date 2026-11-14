@@ -118,7 +118,7 @@ class TelegramConnector(BaseConnector):
                 resp = await client.post(url, json=body)
                 data = resp.json()
         except httpx.HTTPError as e:
-            logger.warning("telegram_send_failed", error=str(e))
+            logger.warning("telegram_send_failed", error_type=type(e).__name__)
             return ConnectorResult(
                 success=False,
                 data={},

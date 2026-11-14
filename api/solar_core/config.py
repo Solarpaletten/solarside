@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     # --- Application ---
     env: Literal["development", "staging", "production"] = "development"
     debug: bool = True
+    # SQL statement echo is an explicit opt-in (SOLAR_SQL_ECHO), independent of
+    # debug. Bound parameters are never logged (engine uses hide_parameters).
+    sql_echo: bool = False
     log_level: str = "INFO"
     api_host: str = "0.0.0.0"
     api_port: int = 8000
@@ -66,6 +69,13 @@ class Settings(BaseSettings):
     # --- Connectors ---
     erp_base_url: str = "http://localhost:3000"
     erp_api_key: str = ""
+
+    # --- Speech-to-text (CONVERSATION-R0) ---
+    # One utterance per request, audio in memory only. 2 MiB server cap; the
+    # extension stops recording at 1.8 MiB / 60 s.
+    stt_model: str = "gpt-4o-mini-transcribe"
+    stt_max_bytes: int = 2 * 1024 * 1024
+    stt_timeout_seconds: float = 20.0
 
     # --- Embeddings ---
     embeddings_model: str = "text-embedding-3-small"

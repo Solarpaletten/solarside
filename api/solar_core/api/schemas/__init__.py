@@ -124,3 +124,17 @@ class ActionResponse(BaseModel):
     data: dict[str, Any]
     error: str | None = None
     action_id: str | None = None
+
+
+# ---------- /v1/stt (CONVERSATION-R0) ----------
+
+
+class SttResponse(BaseModel):
+    """Transcript of one utterance. The audio itself is never stored."""
+
+    text: str = Field(..., description="Recognised text (may be empty).")
+    language: str | None = Field(None, description="Language hint that was sent (ru|de|en) or null for auto.")
+    provider: str = Field(..., description="STT provider, e.g. 'openai'.")
+    model: str = Field(..., description="STT model, e.g. 'gpt-4o-mini-transcribe'.")
+    duration_ms: int = Field(..., description="Server processing time in milliseconds.")
+    audio_bytes: int = Field(..., description="Size of the received audio in bytes.")

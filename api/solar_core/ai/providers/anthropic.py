@@ -65,7 +65,7 @@ class AnthropicProvider(BaseAIProvider):
                 messages=api_messages,
             )
         except Exception as e:
-            logger.error("anthropic_completion_failed", error=str(e), model=model)
+            logger.error("anthropic_completion_failed", error_type=type(e).__name__, status_code=getattr(e, "status_code", None), model=model)
             raise AIProviderError(f"Anthropic API error: {e}", {"provider": "anthropic"}) from e
 
         text = "".join(

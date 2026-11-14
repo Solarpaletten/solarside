@@ -59,5 +59,5 @@ class BaseAction(ABC):
         try:
             return json.loads(cleaned)
         except json.JSONDecodeError as e:
-            logger.warning("action_json_parse_failed", error=str(e), raw=text[:200])
+            logger.warning("action_json_parse_failed", error_type=type(e).__name__, raw_length=len(text))
             return {"raw": text, "parse_error": str(e)}

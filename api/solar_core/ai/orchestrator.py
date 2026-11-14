@@ -67,7 +67,8 @@ class AIOrchestrator:
                 provider=decision.provider.name,
                 model=decision.model,
                 task=task,
-                error=str(e),
+                error_type=type(e.__cause__ or e).__name__,
+                status_code=getattr(e.__cause__, "status_code", None),
             )
             raise
 

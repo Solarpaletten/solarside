@@ -94,7 +94,7 @@ async def process(
         logger.warning(
             "process_persist_skipped",
             action=req.action,
-            detail=str(exc),
+            error_type=type(exc).__name__,
             note="Result returned to client unsaved (Air-first / DB unavailable).",
         )
         return ProcessResponse(

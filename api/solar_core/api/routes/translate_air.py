@@ -129,7 +129,6 @@ async def translate_air(req: TranslateAirRequest) -> TranslateAirResponse:
         length=len(req.text),
         target_language=target,
         is_auto=is_auto,
-        text_preview=req.text[:60],
     )
 
     start = time.perf_counter()
@@ -156,7 +155,6 @@ async def translate_air(req: TranslateAirRequest) -> TranslateAirResponse:
         model=completion.model,
         duration_ms=elapsed,
         result_length=len(translation),
-        result_preview=translation[:60],
         echoed_source=is_identical,
     )
 

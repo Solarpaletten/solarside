@@ -18,6 +18,11 @@ def setup_logging() -> None:
         stream=sys.stdout,
         level=log_level,
     )
+    # Third-party loggers that would otherwise print statement parameters
+    # (aiosqlite at DEBUG) or full request URLs incl. path tokens (httpx/httpcore
+    # at INFO, e.g. the Telegram bot token in /bot<token>/sendMessage).
+    for noisy in ("aiosqlite", "httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(max(log_level, logging.WARNING))
 
     processors: list = [
         structlog.contextvars.merge_contextvars,

@@ -12,12 +12,14 @@ from solar_core.db.models import Base
 
 _settings = get_settings()
 
-engine = create_async_engine(
-    _settings.database_url,
-    echo=_settings.debug and _settings.env == "development",
-    future=True,
-    pool_pre_ping=True,
-)
+
+def engine_kwargs(settings) -> dict:
+    """Engine options. SQL echo is an explicit opt-in (SOLAR_SQL_ECHO) and bound
+    parameters are never written to logs or exception messages."""
+    return {"echo": settings.sql_echo, "hide_parameters": True, "future": True, "pool_pre_ping": True}
+
+
+engine = create_async_engine(_settings.database_url, **engine_kwargs(_settings))
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,

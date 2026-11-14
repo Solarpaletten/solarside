@@ -78,7 +78,7 @@ class SolarERPConnector(BaseConnector):
 
     async def execute(self, action: str, payload: dict[str, Any]) -> ConnectorResult:
         """Mock execute: log and return a synthetic ID."""
-        logger.info("solar_erp_mock_execute", action=action, payload=payload)
+        logger.info("solar_erp_mock_execute", action=action, payload_keys=sorted(payload))
 
         if action == "create_invoice":
             return ConnectorResult(

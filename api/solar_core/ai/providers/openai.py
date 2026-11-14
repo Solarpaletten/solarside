@@ -58,7 +58,7 @@ class OpenAIProvider(BaseAIProvider):
                 messages=api_messages,
             )
         except Exception as e:
-            logger.error("openai_completion_failed", error=str(e), model=model)
+            logger.error("openai_completion_failed", error_type=type(e).__name__, status_code=getattr(e, "status_code", None), model=model)
             raise AIProviderError(f"OpenAI API error: {e}", {"provider": "openai"}) from e
 
         text = response.choices[0].message.content or ""

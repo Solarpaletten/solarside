@@ -11,6 +11,7 @@ from solar_core.api.routes import connectors as connectors_routes
 from solar_core.api.routes import documents as documents_routes
 from solar_core.api.routes import health as health_routes
 from solar_core.api.routes import process as process_routes
+from solar_core.api.routes import stt as stt_routes
 from solar_core.api.routes import translate_air as translate_air_routes
 from solar_core.config import get_settings
 from solar_core.core.exceptions import SolarCoreError
@@ -42,7 +43,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as exc:  # noqa: BLE001 — startup must survive a missing DB
         logger.warning(
             "solar_core_db_unavailable",
-            detail=str(exc),
+            error_type=type(exc).__name__,
             note="Air translate + health still work; Workspace (save) is degraded.",
         )
     yield
@@ -100,6 +101,7 @@ def create_app() -> FastAPI:
     app.include_router(translate_air_routes.router)
     app.include_router(documents_routes.router)
     app.include_router(connectors_routes.router)
+    app.include_router(stt_routes.router)
 
     # Centralised error handler
     @app.exception_handler(SolarCoreError)
