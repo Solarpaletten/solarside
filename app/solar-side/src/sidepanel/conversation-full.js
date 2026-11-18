@@ -31,9 +31,28 @@ function render(data) {
   meta.textContent = `${entries.length} реплик · ${chars.toLocaleString("ru-RU")} символов · обновлено ${data && data.updated ? fmt(data.updated) : "—"}`;
   if (atBottom) window.scrollTo(0, document.body.scrollHeight);
 }
-document.getElementById("full-copy").addEventListener("click", () => {
+const copyBtn = document.getElementById("full-copy");
+let copyTimer = 0;
+function copyFeedback(text) {   // QA-05
+  clearTimeout(copyTimer); copyBtn.textContent = text;
+  copyTimer = setTimeout(() => { copyBtn.textContent = "⧉ Скопировать всё"; }, 1800);
+}
+copyBtn.addEventListener("click", async () => {
   const txt = transcriptText(last);
-  if (txt) navigator.clipboard.writeText(txt).catch(() => {});
+  if (!txt) { copyFeedback("Нет реплик"); return; }
+  try { await navigator.clipboard.writeText(txt); copyFeedback("✓ Скопировано"); }
+  catch { copyFeedback("⚠ Не скопировано"); }
+});
+// QA-04: close this tab (an extension page may close itself via chrome.tabs); if Chrome
+// refuses, nothing is promised — a hint tells the user to close the tab by hand.
+const closeHint = document.getElementById("full-close-hint");
+document.getElementById("full-close").addEventListener("click", async () => {
+  try {
+    const tab = await chrome.tabs.getCurrent();
+    if (tab && tab.id != null) { await chrome.tabs.remove(tab.id); return; }
+  } catch { /* fall back below */ }
+  try { window.close(); } catch { /* ignore */ }
+  setTimeout(() => closeHint.classList.remove("hidden"), 400);   // still open → show the manual way
 });
 chrome.storage.session.get(KEY).then((o) => render(o[KEY])).catch(() => render(null));
 chrome.storage.onChanged.addListener((changes, area) => { if (area === "session" && changes[KEY]) render(changes[KEY].newValue); });

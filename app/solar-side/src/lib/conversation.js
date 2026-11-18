@@ -286,7 +286,7 @@ export function createConversation({
     return true;
   }
 
-  function setLangs(s, { src, tgt } = {}) {   // affects the NEXT utterances of that side only
+  function setLangs(s, { src, tgt } = {}) {   // NEXT utterances of that side + a manual «Перевести» (QA-01)
     const x = sides[s];
     if (!x) return;
     if (src && (src === CONV_SRC_AUTO || CODES.has(src))) x.src = src;
@@ -306,8 +306,17 @@ export function createConversation({
     for (let i = entries.length - 1; i >= 0; i--) if (entries[i].status === "transcribing") entries.splice(i, 1);
   }
 
+  // QA-01: a MANUAL (re)translation uses the side's CURRENT target language, so a language
+  // changed after the utterance is honoured; the automatic translation right after STT keeps
+  // the language that was selected when the utterance was recorded.
+  function retranslateEntry(id) {
+    const e = byId(id);
+    if (e && e.status === "ready" && sides[e.side]) e.tgt = sides[e.side].tgt;
+    return translateEntry(id);
+  }
+
   return {
-    startRecording, stop, cancel, editEntry, translateEntry, setLangs, setAuto,
+    startRecording, stop, cancel, editEntry, translateEntry: retranslateEntry, setLangs, setAuto,
     onRecorderEvent, leave, destroy, view, activeSide: () => active,
   };
 }

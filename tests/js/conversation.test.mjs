@@ -228,3 +228,34 @@ test("L1-14 transcript text for «⧉ Диалог»: sides, languages (≈ for 
   assert.equal(txt, "Я (ru → de): Привет\n  → Hallo\nСобеседник (≈en → ru): Hi\n  → Привет (устарел)");
   assert.deepEqual(CONV_LANGS.map((l) => l.code), ["ru", "de", "en", "pl", "lt"]);
 });
+
+test("P1 QA-01: manual «Перевести» after a target change uses the CURRENT target; auto keeps the recorded one", async () => {
+  // self-contained fake recorder (no MediaRecorder needed)
+  const rec = {
+    st: "idle", state() { return this.st; },
+    async start() { this.st = "recording"; return {}; },
+    async stop() { this.st = "idle"; return { blob: new Blob([new Uint8Array(400)]), durationMs: 2000 }; },
+    cancel() { this.st = "idle"; },
+  };
+  const calls = []; const pending = [];
+  const box = { v: null };
+  const conv = createConversation({
+    recorder: rec, transcribe: async () => ({ text: "Добрый день" }),
+    translate: (req) => { calls.push(req); return new Promise((res) => pending.push(res)); },
+    onChange: (v) => { box.v = v; }, autoTranslate: true, minMs: 0,
+  });
+  await conv.startRecording("a"); await conv.stop("a"); await flush();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].targetLanguage, "de", "automatic translation = target selected when recorded");
+  pending[0]({ translation: "Guten Tag", provider: "anthropic", model: "haiku" }); await flush();
+  conv.setLangs("a", { tgt: "en" });
+  const id = box.v.entries[0].id;
+  assert.equal(box.v.entries[0].tgt, "de", "changing the side language alone does not rewrite the entry");
+  conv.translateEntry(id); await flush();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].targetLanguage, "en", "manual retranslation uses the CURRENT target (QA-01)");
+  pending[1]({ translation: "Good afternoon", provider: "anthropic", model: "haiku" }); await flush();
+  assert.equal(box.v.entries[0].tgt, "en");
+  assert.equal(box.v.entries[0].translation, "Good afternoon");
+  assert.equal(box.v.entries[0].stale, false);
+});

@@ -980,12 +980,12 @@ function convRender(v) {
   const sideMsg = (sv && sv.msg) || v.sides.a.msg || v.sides.b.msg || "";
   convEls.status.textContent = sideMsg;
   convEls.status.classList.toggle("is-err", !!((sv && sv.err) || v.sides.a.err || v.sides.b.err));
-  convEls.chars.textContent = `${v.chars.toLocaleString("ru-RU")} / ${CONV_FEED_LIMIT.toLocaleString("ru-RU")} символов`;
+  convEls.chars.textContent = `${v.chars.toLocaleString("ru-RU")} символов в стенограмме`;   // QA-08: 5 000 is a hint, not a limit
   convEls.chars.classList.toggle("is-over", v.feedHint);
   convEls.limit.classList.toggle("hidden", !v.feedHint);
   convEls.limit.textContent = v.feedFull
-    ? "Стенограмма больше 5 000 символов — откройте «⛶ Экран», запись продолжается."
-    : "Скоро 5 000 символов — для длинной беседы удобнее «⛶ Экран».";
+    ? `Стенограмма больше ${CONV_FEED_LIMIT.toLocaleString("ru-RU")} символов — удобнее «⛶ Экран». Это подсказка, не лимит: запись и перевод продолжаются.`
+    : "Беседа становится длинной — для чтения удобнее «⛶ Экран».";
   convPersistSoon(v);
 }
 let convPersistTimer = 0;
@@ -1027,9 +1027,18 @@ convEls.recB.addEventListener("click", () => convRecord("b"));
 convEls.stop.addEventListener("click", () => { const s = conv.activeSide(); if (s) conv.stop(s); });
 convEls.cancel.addEventListener("click", () => { const s = conv.activeSide(); if (s) conv.cancel(s); });
 convEls.auto.addEventListener("change", () => conv.setAuto(convEls.auto.checked));
-convEls.copyAll.addEventListener("click", () => {
+// QA-05: visible result of «⧉ Диалог» (copied / nothing to copy / clipboard refused)
+let convCopyTimer = 0;
+function convCopyFeedback(text) {
+  clearTimeout(convCopyTimer);
+  convEls.copyAll.textContent = text;
+  convCopyTimer = setTimeout(() => { convEls.copyAll.textContent = "⧉ Диалог"; }, 1800);
+}
+convEls.copyAll.addEventListener("click", async () => {
   const t = transcriptText(conv.view().entries);
-  if (t) navigator.clipboard.writeText(t).catch(() => {});
+  if (!t) { convCopyFeedback("Нет реплик"); return; }
+  try { await navigator.clipboard.writeText(t); convCopyFeedback("✓ Скопировано"); }
+  catch { convCopyFeedback("⚠ Не скопировано"); }
 });
 convEls.full.addEventListener("click", () => {
   convPersistSoon(conv.view());
