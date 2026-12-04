@@ -18,9 +18,15 @@
   <div class="full-head">
     <h1>Conversation — стенограмма</h1>
     <span id="full-meta" class="full-meta"></span>
+    <button type="button" id="full-back" class="solar-link" title="Открыть боковую панель Solar Side и вернуться на вкладку, с которой открыта стенограмма">← Вернуться к панели</button>
+    <button type="button" id="full-panel-here" class="solar-link hidden" title="Открыть боковую панель Solar Side в этом окне Chrome">Открыть панель в этом окне</button>
+    <button type="button" id="full-to-primary" class="solar-link hidden" title="Перейти к основной стенограмме в её окне; эта вкладка остаётся открытой">Перейти к основной стенограмме</button>
     <button type="button" id="full-copy" class="solar-link">⧉ Скопировать всё</button>
     <button type="button" id="full-close" class="solar-link" title="Закрыть эту вкладку; разговор продолжается в боковой панели">✕ Закрыть стенограмму</button>
   </div>
+  <p id="full-secondary" class="solar-conv-note hidden">Эта стенограмма уже открыта в другой вкладке. Здесь — дополнительный просмотр, он обновляется вместе с основной. Вкладка не закрывается автоматически.</p>
+  <p id="full-status" class="solar-conv-note hidden" role="status" aria-live="polite"></p>
+  <p id="full-panel-closed" class="solar-conv-note hidden" role="status">Ни одна боковая панель Solar Side не открыта — запись остановлена. Стенограмма ниже остаётся до закрытия Chrome или до первой реплики новой беседы в панели.</p>
   <p id="full-close-hint" class="solar-conv-note hidden" role="status">Chrome не дал закрыть вкладку автоматически — закройте её сами (⌘W). Разговор продолжается в боковой панели Solar Side.</p>
   <p class="solar-conv-note">Только просмотр. Данные — копия текущей сессии панели в памяти браузера (chrome.storage.session); на диск не сохраняются и исчезают при закрытии Chrome.</p>
   <ol id="full-feed" class="full-feed"></ol>

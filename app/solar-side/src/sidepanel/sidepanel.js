@@ -19,6 +19,7 @@ import {
 } from "../lib/history.js";
 import { MSG } from "../lib/messages.js";
 import { initTtsControls } from "../lib/tts-controls.js";
+import { createFullView, shouldPersistFeed } from "../lib/full-view.js";
 import {
   LANGS,
   SOURCE_AUTO,
@@ -989,12 +990,15 @@ function convRender(v) {
   convPersistSoon(v);
 }
 let convPersistTimer = 0;
+let convPersisted = false;      // P1b: this panel has written a non-empty copy at least once
 function convPersistSoon(v) {   // session-only copy for the full-screen tab (chrome.storage.session = memory)
   clearTimeout(convPersistTimer);
   convPersistTimer = setTimeout(() => {
     const entries = v.entries.filter((e) => e.status === "ready").map((e) => ({
       side: e.side, ts: e.ts, src: e.src, tgt: e.tgt, langEst: e.langEst, original: e.original, translation: e.translation, stale: e.stale,
     }));
+    if (!shouldPersistFeed(entries.length, convPersisted)) return;   // a fresh panel keeps the previous copy
+    convPersisted = true;
     try { chrome.storage.session.set({ [CONV_SESSION_KEY]: { v: 1, updated: Date.now(), entries } }); } catch { /* ignore */ }
   }, 250);
 }
@@ -1040,9 +1044,19 @@ convEls.copyAll.addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(t); convCopyFeedback("✓ Скопировано"); }
   catch { convCopyFeedback("⚠ Не скопировано"); }
 });
-convEls.full.addEventListener("click", () => {
+// P1b QA-04-R: «⛶ Экран» activates the ONE transcript tab or creates it; double clicks share one operation.
+const convFullView = createFullView(chrome);
+let convFullTimer = 0;
+convEls.full.addEventListener("click", async () => {
   convPersistSoon(conv.view());
-  try { chrome.tabs.create({ url: chrome.runtime.getURL("src/sidepanel/conversation-full.html") }); } catch { /* ignore */ }
+  convEls.full.disabled = true;
+  const r = await convFullView.open();
+  convEls.full.disabled = false;
+  if (r.result === "error") {
+    clearTimeout(convFullTimer);
+    convEls.full.textContent = "⚠ Не открылось";
+    convFullTimer = setTimeout(() => { convEls.full.textContent = "⛶ Экран"; }, 1800);
+  }
 });
 async function convLoadMics() {
   try {
