@@ -62,3 +62,4 @@ install-autopilot.sh
 .solar-history/
 .solar-queue/
 sprint/
+backlog.local.md
