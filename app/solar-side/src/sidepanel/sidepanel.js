@@ -1,3 +1,12 @@
+// ask 2 r6
+// answer 2 r6
+// CHECK ID: SS-L15-RECON-002
+// FILE: app/solar-side/src/sidepanel/sidepanel.js
+// REVISION: r6 (r5 = L1.5 S3 · Side Panel Session Owner; r6 = R5-B fail-safe start) · base = be2f8aa (sha c5c498cc…)
+// L1.5 S3: this panel document OWNS one conversation (new id per document). It writes only
+// solarConv:<id>:* through lib/conv-store.js (single writer, double slots, heartbeat, end on pagehide),
+// answers pings for ITS id on BroadcastChannel("solarConv"), and ⛶ opens the Full View of THIS id.
+// The legacy shared key solarConvFeed is no longer read or written. Voice / STT / translation unchanged.
 // src/sidepanel/sidepanel.js — Solar Side v0.2
 import {
   processText,
@@ -19,7 +28,8 @@ import {
 } from "../lib/history.js";
 import { MSG } from "../lib/messages.js";
 import { initTtsControls } from "../lib/tts-controls.js";
-import { createFullView, shouldPersistFeed } from "../lib/full-view.js";
+import { createFullView } from "../lib/full-view.js";
+import { createWriter, newConvId, answerPing } from "../lib/conv-store.js";
 import {
   LANGS,
   SOURCE_AUTO,
@@ -802,7 +812,20 @@ const convEls = {
 const CONV_WHO = { a: "🙂 Я", b: "🗣 Собеседник" };
 const CONV_TTS_LANG = { ru: "ru-RU", de: "de-DE", en: "en-US", pl: "pl-PL", lt: "lt-LT" };
 const CONV_MICS_KEY = "convMics";
-const CONV_SESSION_KEY = "solarConvFeed";
+// L1.5 S3 — one conversation per panel document: a NEW id every time this document loads
+// (never taken from a URL or from storage), so a reopened panel never writes into an old transcript.
+// R5-B: nothing about the copy may break the panel — no id / no writer → the panel still works,
+// «⛶ Экран» says it is unavailable, «⧉ Диалог» keeps working.
+let convId = null;
+try { convId = newConvId(() => crypto.randomUUID()); } catch (e) { console.warn("[Solar] conversation id unavailable", e); }
+let convStoreWarn = "";        // quota / storage problems of the transcript copy (recording continues)
+const CONV_STORE_MSG = {
+  init: "⚠ Копия для «⛶ Экран» недоступна (память сессии Chrome). Запись и перевод работают — используйте «⧉ Диалог».",
+  quota: "⚠ Копия для «⛶ Экран» не обновляется: память сессии Chrome заполнена. Запись и перевод продолжаются.",
+  other: "⚠ Копия для «⛶ Экран» не обновилась (ошибка хранилища) — повторяю.",
+  hung: "⚠ Хранилище Chrome не отвечает — «⛶ Экран» может отставать.",
+};
+let convWriter = null;         // created as soon as the window id is known (below)
 const convSide = {};
 for (const side of ["a", "b"]) {
   const row = convEls.root.querySelector(`.solar-conv-side[data-side="${side}"]`);
@@ -979,8 +1002,8 @@ function convRender(v) {
   if (recording) convEls.timer.textContent = `● REC ${CONV_WHO[act]} ${fmtVoiceTime(sv.ms)} / ${fmtVoiceTime(VOICE_LIMITS.maxMs)}`;
   if (!recording && sv?.phase !== "requesting") meterStop();
   const sideMsg = (sv && sv.msg) || v.sides.a.msg || v.sides.b.msg || "";
-  convEls.status.textContent = sideMsg;
-  convEls.status.classList.toggle("is-err", !!((sv && sv.err) || v.sides.a.err || v.sides.b.err));
+  convEls.status.textContent = sideMsg || convStoreWarn;
+  convEls.status.classList.toggle("is-err", !!((sv && sv.err) || v.sides.a.err || v.sides.b.err || (!sideMsg && convStoreWarn)));
   convEls.chars.textContent = `${v.chars.toLocaleString("ru-RU")} символов в стенограмме`;   // QA-08: 5 000 is a hint, not a limit
   convEls.chars.classList.toggle("is-over", v.feedHint);
   convEls.limit.classList.toggle("hidden", !v.feedHint);
@@ -989,19 +1012,50 @@ function convRender(v) {
     : "Беседа становится длинной — для чтения удобнее «⛶ Экран».";
   convPersistSoon(v);
 }
-let convPersistTimer = 0;
-let convPersisted = false;      // P1b: this panel has written a non-empty copy at least once
-function convPersistSoon(v) {   // session-only copy for the full-screen tab (chrome.storage.session = memory)
-  clearTimeout(convPersistTimer);
-  convPersistTimer = setTimeout(() => {
-    const entries = v.entries.filter((e) => e.status === "ready").map((e) => ({
-      side: e.side, ts: e.ts, src: e.src, tgt: e.tgt, langEst: e.langEst, original: e.original, translation: e.translation, stale: e.stale,
-    }));
-    if (!shouldPersistFeed(entries.length, convPersisted)) return;   // a fresh panel keeps the previous copy
-    convPersisted = true;
-    try { chrome.storage.session.set({ [CONV_SESSION_KEY]: { v: 1, updated: Date.now(), entries } }); } catch { /* ignore */ }
-  }, 250);
+// L1.5 S3: session-only copy of THIS conversation for the full-screen tab (chrome.storage.session =
+// memory). Plain serialisable fields only. A new ready reply or a new / changed translation is written
+// at once (urgent); typing in «✎» is coalesced by the writer (250 ms, at least once a second).
+let convPersistSig = "";
+let convPersistFull = "";
+function convPersistSoon(v, { urgent = false } = {}) {
+  const entries = v.entries.filter((e) => e.status === "ready").map((e) => ({
+    side: String(e.side), ts: Number(e.ts) || 0, src: String(e.src || ""), tgt: String(e.tgt || ""), langEst: String(e.langEst || ""),
+    original: String(e.original || ""), translation: String(e.translation || ""), stale: !!e.stale,
+  }));
+  const full = JSON.stringify(entries);
+  if (!urgent && full === convPersistFull) return;     // recorder ticks re-render often: nothing new to write
+  const sig = `${entries.length}\u0001${entries.map((e) => e.translation).join("\u0001")}`;
+  const isUrgent = urgent || sig !== convPersistSig;
+  if (!convWriter) return;                              // the writer starts with the window id; it then writes convLast
+  convPersistSig = sig; convPersistFull = full;
+  convWriter.schedule({ entries }, { urgent: isUrgent });
 }
+function convStoreStatus(st) {
+  const next = st.kind === "ok" ? "" : st.kind === "hung" ? CONV_STORE_MSG.hung : st.kind === "error" ? (CONV_STORE_MSG[st.cls] || CONV_STORE_MSG.other) : convStoreWarn;
+  if (next === convStoreWarn) return;
+  convStoreWarn = next;
+  if (convLast) convRender(convLast);
+}
+const convWriterReady = (async () => {   // the owner's window id (navigation only — the key is the conversation id)
+  let windowId = null;
+  try { const [t] = await chrome.tabs.query({ active: true, currentWindow: true }); if (t && Number.isInteger(t.windowId)) windowId = t.windowId; } catch { /* unknown → null */ }
+  try {
+    if (!convId) throw new Error("no conversation id");
+    convWriter = createWriter({ id: convId, windowId, storage: chrome.storage.session, onStatus: convStoreStatus });
+    convWriter.start();
+  } catch (e) {
+    convWriter = null;
+    console.warn("[Solar] transcript copy unavailable", e);
+    convStoreStatus({ kind: "error", cls: "init" });
+    return false;
+  }
+  if (convLast) convPersistSoon(convLast, { urgent: true });
+  return true;
+})();
+// L1.5 S3: liveness answer for Full Views — only for THIS conversation id (id + nonce checked there).
+// BroadcastChannel, not runtime.sendMessage: the service worker answers every runtime message first (E3).
+const convBc = typeof BroadcastChannel === "function" ? new BroadcastChannel("solarConv") : null;
+if (convBc) convBc.onmessage = (ev) => { const pong = answerPing(convId, ev.data); if (pong) convBc.postMessage(pong); };
 conv = createConversation({
   recorder: convRecorder,
   transcribe: (blob, opts) => transcribeAudio(blob, opts),
@@ -1044,13 +1098,23 @@ convEls.copyAll.addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(t); convCopyFeedback("✓ Скопировано"); }
   catch { convCopyFeedback("⚠ Не скопировано"); }
 });
-// P1b QA-04-R: «⛶ Экран» activates the ONE transcript tab or creates it; double clicks share one operation.
+// P1b QA-04-R / L1.5 S3: «⛶ Экран» activates THIS conversation's transcript tab or creates it; double clicks share one operation.
 const convFullView = createFullView(chrome);
 let convFullTimer = 0;
 convEls.full.addEventListener("click", async () => {
-  convPersistSoon(conv.view());
   convEls.full.disabled = true;
-  const r = await convFullView.open();
+  // R5-B: a click right after the panel opened waits (max 1.5 s) until the writer has started,
+  // so the Full View finds this conversation; no writer at all → no tab, a visible message instead.
+  const ready = await Promise.race([convWriterReady, new Promise((res) => setTimeout(() => res(null), 1500))]);
+  if (ready !== true || !convWriter) {
+    convEls.full.disabled = false;
+    clearTimeout(convFullTimer);
+    convEls.full.textContent = ready === null ? "⏳ Ещё готовлю…" : "⚠ Экран недоступен";
+    convFullTimer = setTimeout(() => { convEls.full.textContent = "⛶ Экран"; }, 1800);
+    return;
+  }
+  convPersistSoon(conv.view(), { urgent: true });
+  const r = await convFullView.open(convId);   // L1.5: only THIS conversation's Full View
   convEls.full.disabled = false;
   if (r.result === "error") {
     clearTimeout(convFullTimer);
@@ -1087,5 +1151,12 @@ els.historyBtn.addEventListener("click", () => setConvMode(false));
 els.settingsBtn.addEventListener("click", () => { if (convMode) { conv.leave(); convGateOk = false; } });
 els.saveSettings.addEventListener("click", () => { if (convMode) setTimeout(convCheckGate, 300); });
 chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.type === MSG.OPEN_SIDEPANEL && msg.payload) setConvMode(false); });
-window.addEventListener("pagehide", () => { conv.destroy(); meterStop(); });
+window.addEventListener("pagehide", () => {
+  // L1.5 S3: final "ended" write first (E-END; not awaited — not guaranteed to land, see conv-store.js),
+  // then the conversation itself. Writes after end() are impossible (terminal).
+  if (convWriter) convWriter.end("pagehide");
+  conv.destroy(); meterStop();
+  if (convBc) { try { convBc.close(); } catch { /* ignore */ } }
+});
 convRender(conv.view());
+// END — ask 2 r6 / answer 2 r6

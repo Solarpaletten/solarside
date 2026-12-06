@@ -1,11 +1,20 @@
+// ask 2 r6
+// answer 2 r6
+// CHECK ID: SS-L15-RECON-002
+// FILE: tests/js/full-view.test.mjs
+// REVISION: r6 (r6 = + S4-7/8/9 R5-C) — base be2f8aa (sha c8c5bbe4…). Library tests (P1b / P1b-R2) UNCHANGED. Changed for L1.5 S4:
+//   fake storage.get accepts arrays / null; loadPage() gives the page a bound URL (#c=<id>), a fake
+//   BroadcastChannel and the new element ids; page tests use bound Full View URLs, read the new per-
+//   conversation keys, and accept the time suffix of the status line (QA-R2-01). New: S4 page tests.
 // tests/js/full-view.test.mjs — P1b QA-04-R + P1b-R2 (Model B) · run: node --test --test-reporter=tap tests/js/*.mjs
 // Offline: a fake Chrome (windows, tabs, extension contexts, side panels, storage.session) with the
 // rules that matter here — sidePanel.open only inside a user gesture, getContexts sees own pages only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  createFullView, parseOrigin, dropRemoved, returnWindow, shouldPersistFeed, FULL_PATH, ORIGIN_KEY,
+  createFullView, parseOrigin, dropRemoved, returnWindow, shouldPersistFeed, FULL_PATH, ORIGIN_KEY, originKeyFor,
 } from "../../app/solar-side/src/lib/full-view.js";
+import { convKeys, answerPing, SCHEMA } from "../../app/solar-side/src/lib/conv-store.js";
 
 const BASE = "chrome-extension://solarid/";
 const FAKES = [];   // every fake Chrome of this file — I1 is checked across all of them at the end
@@ -82,7 +91,11 @@ function fakeChrome({ windows = [1], tabsPerWindow = 2, contexts = true } = {}) 
     },
     storage: { session: {
       async set(o) { if (st.fail.storage) throw new Error("storage failed"); Object.assign(st.session, structuredClone(o)); },
-      async get(k) { return { [k]: st.session[k] }; },
+      async get(k) {
+        if (k === null || k === undefined) return structuredClone(st.session);
+        const ks = Array.isArray(k) ? k : [k];
+        return Object.fromEntries(ks.filter((x) => x in st.session).map((x) => [x, structuredClone(st.session[x])]));
+      },
     } },
   };
   const helpers = {
@@ -384,23 +397,39 @@ test("P1b-R2 U11 M9 regression: ⛶ from window 2 → transcript in window 1 →
 // ── page-level checks: the REAL conversation-full.js with a minimal DOM + this fake Chrome ──────
 function el(id) {
   const cls = new Set(); const ls = {};
-  return { id, textContent: "", dataset: {}, className: "", children: [],
+  let text = "";
+  return { id, get textContent() { return text; }, set textContent(v) { text = String(v); if (v === "") this.children = []; }, dataset: {}, className: "", children: [],
     classList: { add: (k) => cls.add(k), remove: (k) => cls.delete(k), contains: (k) => cls.has(k), toggle: (k, on) => { (on ?? !cls.has(k)) ? cls.add(k) : cls.delete(k); } },
     addEventListener: (t, f) => { ls[t] = f; }, fire: (t) => (ls[t] ? ls[t]({}) : undefined), append(...k) { this.children.push(...k); } };
 }
 const flush = async (n = 40) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
 let pageSeq = 0;
-async function loadPage(c, selfTabId, { session = {} } = {}) {
+const CA = "0f8fad5b-d9cb-469f-a165-70867728950e";       // L1.5: the conversation these page tests show
+const CB = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+const FULL_A = BASE + FULL_PATH + "#c=" + CA;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const BUS = [];                                           // fake BroadcastChannel("solarConv") bus
+class FakeBC {
+  constructor(name) { this.name = name; this.ls = new Set(); this.onmessage = null; BUS.push(this); }
+  addEventListener(t, f) { if (t === "message") this.ls.add(f); }
+  removeEventListener(t, f) { this.ls.delete(f); }
+  postMessage(data) { for (const o of BUS) if (o !== this && o.name === this.name) setImmediate(() => { if (o.onmessage) o.onmessage({ data }); for (const f of o.ls) f({ data }); }); }
+  close() { const i = BUS.indexOf(this); if (i >= 0) BUS.splice(i, 1); }
+}
+function ownerPanel(id) { const bc = new FakeBC("solarConv"); bc.onmessage = (ev) => { const p = answerPing(id, ev.data); if (p) bc.postMessage(p); }; return bc; }
+async function loadPage(c, selfTabId, { session = {}, url: pageUrl = FULL_A } = {}) {
   const ids = ["full-feed", "full-empty", "full-meta", "full-copy", "full-close", "full-close-hint", "full-back", "full-panel-here",
-    "full-to-primary", "full-secondary", "full-status", "full-panel-closed"];
+    "full-to-primary", "full-secondary", "full-status", "full-conv-state", "full-role-note", "full-chooser", "full-chooser-list"];
   const els = Object.fromEntries(ids.map((i) => [i, el(i)]));
-  for (const i of ["full-close-hint", "full-panel-here", "full-to-primary", "full-secondary", "full-status", "full-panel-closed"]) els[i].classList.add("hidden");
+  for (const i of ["full-close-hint", "full-panel-here", "full-to-primary", "full-secondary", "full-status", "full-conv-state", "full-role-note", "full-chooser"]) els[i].classList.add("hidden");
   const changed = [];
   Object.assign(c.st.session, session);
   const g = globalThis; const saved = { setInterval: g.setInterval };
   g.document = { getElementById: (i) => els[i], createElement: () => el(""), body: { scrollHeight: 0 }, visibilityState: "visible", addEventListener() {} };
   g.window = { innerHeight: 800, scrollY: 0, scrollTo() {}, close() {} };
   g.setInterval = () => 0;
+  g.location = { href: pageUrl, replace() {}, reload() {} };
+  g.BroadcastChannel = FakeBC;
   Object.defineProperty(g, "navigator", { value: { clipboard: { writeText: async () => {} } }, configurable: true });
   const removed = [];
   c.onRemoved((id, info) => removed.forEach((f) => f(id, info)));
@@ -417,7 +446,7 @@ async function loadPage(c, selfTabId, { session = {} } = {}) {
 }
 
 test("P1b-R2 page: Primary shows «← Вернуться к панели» only; no message on first load", async () => {
-  const c = fakeChrome(); const p = (await c.api.tabs.create({ url: BASE + FULL_PATH })).id;
+  const c = fakeChrome(); const p = (await c.api.tabs.create({ url: FULL_A })).id;
   const v = await loadPage(c, p);
   assert.equal(v.els["full-back"].classList.contains("hidden"), false);
   for (const i of ["full-panel-here", "full-to-primary", "full-secondary", "full-status"]) assert.equal(v.els[i].classList.contains("hidden"), true, i);
@@ -425,30 +454,32 @@ test("P1b-R2 page: Primary shows «← Вернуться к панели» only
 
 test("P1b-R2 page U9/U10: Secondary «Открыть панель в этом окне» → panel in own window + status, twice", async () => {
   const c = fakeChrome({ windows: [1, 2], tabsPerWindow: 1 });
-  await c.api.tabs.create({ url: BASE + FULL_PATH, windowId: 1 });
+  await c.api.tabs.create({ url: FULL_A, windowId: 1 });
   for (const t of [...c.st.tabs.values()]) if (t.windowId === 2) c.st.tabs.delete(t.id);
-  const s2 = (await c.api.tabs.create({ url: BASE + FULL_PATH, windowId: 2 })).id;
-  const v = await loadPage(c, s2, { session: { [ORIGIN_KEY]: { v: 1, tabId: 101, windowId: 1 } } });
+  const s2 = (await c.api.tabs.create({ url: FULL_A, windowId: 2 })).id;
+  const v = await loadPage(c, s2, { session: { [originKeyFor(CA)]: { v: 1, tabId: 101, windowId: 1 } } });
   assert.equal(v.els["full-secondary"].classList.contains("hidden"), false, "banner");
   assert.equal(v.els["full-back"].classList.contains("hidden"), true);
   const before = c.st.calls.panelOpen.length;
-  v.click("full-panel-here"); await flush();
+  v.click("full-panel-here"); await flush(); await wait(60);
   assert.equal(c.st.calls.panelOpen[before], 2, "first call, own window"); assert.ok(c.st.panels.has(2)); assert.ok(!c.st.panels.has(1));
-  assert.equal(v.els["full-status"].textContent, "✓ Боковая панель открыта в этом окне.");
-  v.els["full-status"].textContent = ""; v.click("full-panel-here"); await flush();
-  assert.equal(v.els["full-status"].textContent, "✓ Боковая панель открыта в этом окне.", "panel already open → same confirmation");
+  assert.ok(v.els["full-status"].textContent.startsWith("✓ Боковая панель открыта в этом окне."));
+  v.click("full-panel-here"); await flush();
+  assert.equal(v.els["full-status"].textContent, "", "QA-R2-01: the line is cleared first …");
+  await wait(60);
+  assert.ok(v.els["full-status"].textContent.startsWith("✓ Боковая панель открыта в этом окне."), "… and set again: panel already open → visible confirmation");
   assert.equal(c.st.windows.size, 2); assert.deepEqual(c.st.calls.remove, []);
 });
 
 test("P1b-R2 page: «Перейти к основной» activates the Primary; Primary closed → promotion message, banner gone", async () => {
   const c = fakeChrome({ windows: [1, 2] });
-  const p = (await c.api.tabs.create({ url: BASE + FULL_PATH, windowId: 1 })).id;
-  const s2 = (await c.api.tabs.create({ url: BASE + FULL_PATH, windowId: 2 })).id;
+  const p = (await c.api.tabs.create({ url: FULL_A, windowId: 1 })).id;
+  const s2 = (await c.api.tabs.create({ url: FULL_A, windowId: 2 })).id;
   const v = await loadPage(c, s2);
-  await v.els["full-to-primary"].fire("click"); await flush();
-  assert.equal(v.els["full-status"].textContent, "✓ Основная стенограмма открыта в своём окне."); assert.equal(c.activeIn(1), p);
-  c.userClose(p); await flush();
-  assert.equal(v.els["full-status"].textContent, "Основная стенограмма закрыта — эта вкладка стала основной.");
+  await v.els["full-to-primary"].fire("click"); await flush(); await wait(60);
+  assert.ok(v.els["full-status"].textContent.startsWith("✓ Основная стенограмма открыта в своём окне.")); assert.equal(c.activeIn(1), p);
+  c.userClose(p); await flush(); await wait(60);
+  assert.ok(v.els["full-status"].textContent.startsWith("Основная стенограмма закрыта — эта вкладка стала основной."));
   assert.equal(v.els["full-secondary"].classList.contains("hidden"), true);
   assert.equal(v.els["full-back"].classList.contains("hidden"), false);
   assert.equal(c.st.calls.create, 2, "nothing created by the page");
@@ -457,29 +488,34 @@ test("P1b-R2 page: «Перейти к основной» activates the Primary;
 
 test("P1b-R2 page U3b: provisional Primary → API recovers → «стала дополнительной»", async () => {
   const c = fakeChrome();
-  await c.api.tabs.create({ url: BASE + FULL_PATH }); const d = (await c.api.tabs.create({ url: BASE + FULL_PATH })).id;
+  await c.api.tabs.create({ url: FULL_A }); const d = (await c.api.tabs.create({ url: FULL_A })).id;
   c.st.fail.getContexts = true;
   const v = await loadPage(c, d);
   assert.equal(v.els["full-secondary"].classList.contains("hidden"), true, "provisional Primary");
+  assert.equal(v.els["full-role-note"].classList.contains("hidden"), false, "L1.5 S4: a provisional role is shown as provisional");
   c.st.fail.getContexts = false;
-  c.userClose([...c.st.tabs.values()].find((t) => !t.url.startsWith(BASE)).id); await flush();   // the user closes a page tab → onRemoved → re-classify
+  c.userClose([...c.st.tabs.values()].find((t) => !t.url.startsWith(BASE)).id); await flush(); await wait(60);   // the user closes a page tab → onRemoved → re-classify
   assert.equal(v.els["full-secondary"].classList.contains("hidden"), false);
-  assert.equal(v.els["full-status"].textContent, "Найдена основная стенограмма в другой вкладке — эта вкладка стала дополнительной.");
+  assert.equal(v.els["full-role-note"].classList.contains("hidden"), true);
+  assert.ok(v.els["full-status"].textContent.startsWith("Найдена основная стенограмма в другой вкладке — эта вкладка стала дополнительной."));
 });
 
-test("P1b-R2 page U12 Live Sync: two Full Views render the same session copy", async () => {
+test("P1b-R2 page U12 Live Sync (L1.5 keys): two Full Views of ONE conversation render the same copy", async () => {
   const c = fakeChrome({ windows: [1, 2] });
-  const p = (await c.api.tabs.create({ url: BASE + FULL_PATH, windowId: 1 })).id;
-  const s2 = (await c.api.tabs.create({ url: BASE + FULL_PATH, windowId: 2 })).id;
+  const p = (await c.api.tabs.create({ url: FULL_A, windowId: 1 })).id;
+  const s2 = (await c.api.tabs.create({ url: FULL_A, windowId: 2 })).id;
   const v1 = await loadPage(c, p); const v2 = await loadPage(c, s2);
-  const feed = { v: 1, updated: 1, entries: [{ side: "a", ts: 1, src: "ru", tgt: "de", original: "Привет", translation: "Hallo" }] };
-  for (const f of [...v1.changed, ...v2.changed]) f({ solarConvFeed: { newValue: feed } }, "session");
+  const k = convKeys(CA);
+  const rec = { v: SCHEMA, id: CA, seq: 1, updated: 1, entries: [{ side: "a", ts: 1, src: "ru", tgt: "de", original: "Привет", translation: "Hallo" }] };
+  c.st.session[k.meta] = { v: SCHEMA, id: CA, windowId: 1, createdAt: 1 }; c.st.session[k.feed[1]] = rec;
+  for (const f of [...v1.changed, ...v2.changed]) f({ [k.feed[1]]: { newValue: rec } }, "session");
+  await flush();
   assert.equal(v1.els["full-feed"].children.length, 1); assert.equal(v2.els["full-feed"].children.length, 1);
 });
 
 test("P1b-R2 page U4b: «✕ Закрыть стенограмму» closes exactly its OWN tab (the only removal left)", async () => {
-  const c = fakeChrome(); const p = (await c.api.tabs.create({ url: BASE + FULL_PATH })).id;
-  const s2 = (await c.api.tabs.create({ url: BASE + FULL_PATH })).id;
+  const c = fakeChrome(); const p = (await c.api.tabs.create({ url: FULL_A })).id;
+  const s2 = (await c.api.tabs.create({ url: FULL_A })).id;
   const v = await loadPage(c, s2);
   const before = c.st.calls.remove.length;
   await v.els["full-close"].fire("click"); await flush();
@@ -487,8 +523,151 @@ test("P1b-R2 page U4b: «✕ Закрыть стенограмму» closes exac
   assert.ok(c.st.tabs.has(p));
 });
 
+// ───────────── L1.5 S4 · Full View Session Reader (page) ─────────────
+function seedConv(c, id, { windowId = 1, createdAt = 1, feeds = [], beat = null } = {}) {
+  const k = convKeys(id);
+  c.st.session[k.meta] = { v: SCHEMA, id, windowId, createdAt };
+  for (const f of feeds) c.st.session[k.feed[f.seq % 2]] = { v: SCHEMA, id, seq: f.seq, updated: f.seq, entries: Array.from({ length: f.n }, (_, i) => ({ side: "a", ts: 1, src: "ru", tgt: "en", original: `o${i}`, translation: `t${i}` })) };
+  if (beat) c.st.session[k.beat[beat.seq % 2]] = { v: SCHEMA, id, ...beat };
+  return k;
+}
+const countSets = (c) => { let n = 0; const orig = c.api.storage.session.set; c.api.storage.session.set = async (o) => { n++; return orig(o); }; return () => n; };
+
+test("L1.5 S4-1 no id → UNBOUND + chooser of EXISTING conversations only; legacy key ignored; nothing written", async () => {
+  const c = fakeChrome(); const t = (await c.api.tabs.create({ url: BASE + FULL_PATH })).id;
+  seedConv(c, CA, { createdAt: 10, feeds: [{ seq: 1, n: 2 }] }); seedConv(c, CB, { createdAt: 20 });
+  c.st.session.solarConvFeed = { v: 1, entries: [{ original: "LEGACY" }] }; c.st.session["solarConv:garbage:meta"] = { v: 2 };
+  c.st.session[`solarConv:${"5f0e1d2c-3b4a-4596-8877-665544332211"}:meta`] = { v: 1, id: "5f0e1d2c-3b4a-4596-8877-665544332211" };   // old schema → not offered
+  const sets = countSets(c);
+  const v = await loadPage(c, t, { url: BASE + FULL_PATH });
+  assert.equal(v.els["full-chooser"].classList.contains("hidden"), false);
+  assert.equal(v.els["full-chooser-list"].children.length, 2, "A and B, nothing else");
+  assert.match(v.els["full-chooser-list"].children[1].children[0].textContent, /2 реплик/);
+  assert.equal(v.els["full-feed"].children.length, 0, "no automatic binding, legacy copy not shown");
+  assert.equal(v.els["full-back"].classList.contains("hidden"), true, "unbound: no back / panel / primary buttons");
+  assert.equal(v.els["full-secondary"].classList.contains("hidden"), true);
+  assert.equal(sets(), 0, "I5: the page writes nothing");
+});
+
+test("L1.5 S4-2 valid but unknown id → «не найдена» + chooser; no feed of another conversation", async () => {
+  const c = fakeChrome(); const t = (await c.api.tabs.create({ url: FULL_A })).id;
+  seedConv(c, CB, { feeds: [{ seq: 1, n: 3 }] });
+  const v = await loadPage(c, t);
+  assert.equal(v.els["full-conv-state"].classList.contains("hidden"), false);
+  assert.match(v.els["full-conv-state"].textContent, /не найдена/);
+  assert.equal(v.els["full-chooser"].classList.contains("hidden"), false);
+  assert.equal(v.els["full-feed"].children.length, 0);
+});
+
+test("L1.5 S4-3 only the highest seq is shown; an older slot arriving later is ignored; other conversations do not re-render", async () => {
+  const c = fakeChrome(); const t = (await c.api.tabs.create({ url: FULL_A })).id;
+  const k = seedConv(c, CA, { feeds: [{ seq: 3, n: 3 }], beat: { seq: 1, state: "active", lastSeen: Date.now() } });
+  const v = await loadPage(c, t);
+  assert.equal(v.els["full-feed"].children.length, 3);
+  const older = { v: SCHEMA, id: CA, seq: 2, updated: 2, entries: [{ side: "a", ts: 1, src: "ru", tgt: "en", original: "old", translation: "old" }] };
+  c.st.session[k.feed[0]] = older; v.changed.forEach((f) => f({ [k.feed[0]]: { newValue: older } }, "session")); await flush();
+  assert.equal(v.els["full-feed"].children.length, 3, "seq 2 < 3 → ignored");
+  // defence in depth: even if storage itself went back (both slots older), the page keeps the newer view
+  const s1 = c.st.session[k.feed[1]];
+  c.st.session[k.feed[1]] = { ...older, seq: 1 }; v.changed.forEach((f) => f({ [k.feed[1]]: { newValue: c.st.session[k.feed[1]] } }, "session")); await flush();
+  assert.equal(v.els["full-feed"].children.length, 3, "never shows an older seq than already shown");
+  c.st.session[k.feed[1]] = s1;
+  let gets = 0; const og = c.api.storage.session.get; c.api.storage.session.get = async (x) => { gets++; return og(x); };
+  const kb = seedConv(c, CB, { feeds: [{ seq: 9, n: 9 }] });
+  v.changed.forEach((f) => f({ [kb.feed[1]]: { newValue: c.st.session[kb.feed[1]] } }, "session")); await flush();
+  assert.equal(v.els["full-feed"].children.length, 3, "B never reaches A's page");
+  assert.equal(gets, 0, "a change of B's keys does not even make A's page read");
+  c.api.storage.session.get = og;
+  seedConv(c, CA, { feeds: [{ seq: 4, n: 4 }] }); v.changed.forEach((f) => f({ [k.feed[0]]: { newValue: c.st.session[k.feed[0]] } }, "session")); await flush();
+  assert.equal(v.els["full-feed"].children.length, 4);
+});
+
+test("L1.5 S4-4 owner state: fresh beat → no banner; ended → «завершена»", async () => {
+  const c = fakeChrome(); const t = (await c.api.tabs.create({ url: FULL_A })).id;
+  const k = seedConv(c, CA, { beat: { seq: 1, state: "active", lastSeen: Date.now() } });
+  const v = await loadPage(c, t);
+  assert.equal(v.els["full-conv-state"].classList.contains("hidden"), true);
+  c.st.session[k.beat[0]] = { v: SCHEMA, id: CA, seq: 2, state: "ended", lastSeen: Date.now(), endedAt: Date.now(), endReason: "pagehide" };
+  v.changed.forEach((f) => f({ [k.beat[0]]: { newValue: c.st.session[k.beat[0]] } }, "session")); await flush();
+  assert.match(v.els["full-conv-state"].textContent, /завершена/);
+});
+
+test("L1.5 S4-5 stale beat: owner answers the BroadcastChannel ping → active; no answer + proven closed window → «панель закрыта»; no answer + unclear error → «соединение потеряно», never «завершена»", async () => {
+  const old = Date.now() - 120_000;
+  { // owner alive
+    const c = fakeChrome(); const t = (await c.api.tabs.create({ url: FULL_A })).id;
+    seedConv(c, CA, { windowId: 1, beat: { seq: 1, state: "active", lastSeen: old } });
+    const owner = ownerPanel(CA);
+    const v = await loadPage(c, t); await wait(100); await flush();
+    assert.equal(v.els["full-conv-state"].classList.contains("hidden"), true, "pong → active"); owner.close();
+  }
+  { // no owner, its window is gone (windows.get → "No window with id: 77.")
+    const c = fakeChrome(); const t = (await c.api.tabs.create({ url: FULL_A })).id;
+    seedConv(c, CA, { windowId: 77, beat: { seq: 1, state: "active", lastSeen: old } });
+    const v = await loadPage(c, t); await wait(2300); await flush();
+    assert.match(v.els["full-conv-state"].textContent, /Боковая панель этой беседы закрыта/);
+  }
+  { // no owner, unclear API error
+    const c = fakeChrome(); const t = (await c.api.tabs.create({ url: FULL_A })).id;
+    seedConv(c, CA, { windowId: 1, beat: { seq: 1, state: "active", lastSeen: old } });
+    c.st.panels.add(1);                                   // some panel exists → not "zero panels"
+    c.mod.windows = { ...c.mod.windows, get: async () => { throw new Error("Access denied"); } };
+    const v = await loadPage(c, t); await wait(2300); await flush();
+    assert.match(v.els["full-conv-state"].textContent, /Соединение с боковой панелью потеряно/);
+    assert.doesNotMatch(v.els["full-conv-state"].textContent, /завершена/);
+  }
+});
+
+test("L1.5 S4-6 a tab of conversation B opened with A's page logic is not A's Primary (membership)", async () => {
+  const c = fakeChrome();
+  const a1 = (await c.api.tabs.create({ url: FULL_A })).id; const b1 = (await c.api.tabs.create({ url: BASE + FULL_PATH + "#c=" + CB })).id;
+  const v = await loadPage(c, b1);                         // page believes it is A, its tab is B's
+  assert.equal(v.els["full-back"].classList.contains("hidden"), true, "unbound, not Primary");
+  assert.equal(v.els["full-secondary"].classList.contains("hidden"), true);
+  void a1;
+});
+
+test("L1.5 S4-7 R5-C page opened before the owner's first write: «не найдена» + chooser → owner writes → chooser and banner disappear", async () => {
+  const c = fakeChrome(); const t = (await c.api.tabs.create({ url: FULL_A })).id;
+  const v = await loadPage(c, t);
+  assert.match(v.els["full-conv-state"].textContent, /не найдена/); assert.equal(v.els["full-chooser"].classList.contains("hidden"), false);
+  const k = seedConv(c, CA, { feeds: [{ seq: 1, n: 1 }], beat: { seq: 1, state: "active", lastSeen: Date.now() } });
+  v.changed.forEach((f) => f({ [k.meta]: { newValue: c.st.session[k.meta] } }, "session")); await flush();
+  assert.equal(v.els["full-chooser"].classList.contains("hidden"), true, "chooser hidden once the conversation exists");
+  assert.equal(v.els["full-conv-state"].classList.contains("hidden"), true, "banner gone (active)");
+  assert.equal(v.els["full-feed"].children.length, 1);
+});
+
+test("L1.5 S4-8 R5-C unknown → active again: the owner answers a later ping, and a fresh heartbeat also clears the banner", async () => {
+  const c = fakeChrome(); const t = (await c.api.tabs.create({ url: FULL_A })).id;
+  c.st.panels.add(1);                                       // a panel exists somewhere → not «zero panels»
+  const k = seedConv(c, CA, { windowId: 1, feeds: [{ seq: 1, n: 1 }], beat: { seq: 1, state: "active", lastSeen: Date.now() - 120_000 } });
+  const v = await loadPage(c, t); await wait(2300); await flush();
+  assert.match(v.els["full-conv-state"].textContent, /Соединение с боковой панелью потеряно/, "no answer, window exists → unknown");
+  const owner = ownerPanel(CA);                             // the panel answers again (e.g. it was busy / suspended)
+  seedConv(c, CA, { feeds: [{ seq: 2, n: 2 }] });
+  v.changed.forEach((f) => f({ [k.feed[0]]: { newValue: c.st.session[k.feed[0]] } }, "session")); await wait(150); await flush();
+  assert.equal(v.els["full-conv-state"].classList.contains("hidden"), true, "pong → active, banner gone");
+  owner.close();
+  c.st.session[k.beat[0]] = { v: SCHEMA, id: CA, seq: 2, state: "active", lastSeen: Date.now() };
+  v.changed.forEach((f) => f({ [k.beat[0]]: { newValue: c.st.session[k.beat[0]] } }, "session")); await flush();
+  assert.equal(v.els["full-conv-state"].classList.contains("hidden"), true, "fresh heartbeat → active without any ping");
+});
+
+test("L1.5 S4-9 R5-C temporary Chrome API failure (getContexts throws, windows.get transient error) → «соединение потеряно», never «закрыта» / «завершена»", async () => {
+  const c = fakeChrome(); const t = (await c.api.tabs.create({ url: FULL_A })).id;
+  seedConv(c, CA, { windowId: 1, beat: { seq: 1, state: "active", lastSeen: Date.now() - 120_000 } });
+  c.st.fail.getContexts = true;                             // panelState → "unknown", roles provisional
+  c.mod.windows = { ...c.mod.windows, get: async () => { throw new Error("Extension context invalidated."); } };
+  const v = await loadPage(c, t); await wait(2300); await flush();
+  assert.match(v.els["full-conv-state"].textContent, /Соединение с боковой панелью потеряно/);
+  assert.doesNotMatch(v.els["full-conv-state"].textContent, /закрыта|завершена/);
+  assert.equal(v.els["full-role-note"].classList.contains("hidden"), false, "provisional role is marked as such");
+});
+
 test("P1b-R2 U4 I1: across EVERY fake Chrome of this file, automatic logic never removed a tab or a window", () => {
   const illegal = FAKES.flatMap((st) => st.calls.illegal);
   assert.ok(FAKES.length >= 20, "the guard saw the scenarios");
   assert.deepEqual(illegal, []);
 });
+// END — ask 2 r6 / answer 2 r6

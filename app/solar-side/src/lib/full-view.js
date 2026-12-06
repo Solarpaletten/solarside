@@ -1,3 +1,8 @@
+// ask 2 r4
+// answer 2 r4
+// CHECK ID: SS-L15-RECON-002
+// FILE: app/solar-side/src/lib/full-view.js
+// REVISION: r4 (r3 = L1.5 S2 · Full View Session Binding; r4 = R3-A membership check) · base = be2f8aa (P1b-R2, sha 23e10f0d…)
 // src/lib/full-view.js — P1b QA-04-R / P1b-R2: full-screen transcript tabs, Primary / Secondary roles.
 // No new manifest permission. Tabs are FOUND with chrome.runtime.getContexts (Chrome 116+,
 // own extension pages only); tabs.update / tabs.create / tabs.query (id, windowId
@@ -14,13 +19,26 @@
 //      panels at once, a hand-typed URL, a restored session) may leave several Full Views; they
 //      are NOT removed — roles follow I2.
 //  Role recovery: if getContexts is unavailable a tab is a PROVISIONAL Primary and re-classifies
-//  on every trigger; when the API answers again it may become Secondary. Nothing is closed. All chrome calls go through the injected `api`
-// (fake in tests/js/full-view.test.mjs).
+//  on every trigger; when the API answers again it may become Secondary. Nothing is closed.
+// All chrome calls go through the injected `api` (fake in tests/js/full-view*.test.mjs).
+// L1.5 S2 — SESSION BINDING (additive; the old calls without a conversation id behave exactly as in
+// P1b-R2 until the panel (S3) and the page (S4) pass one):
+//  I2s  roles are computed WITHIN one conversation: Full Views whose URL carries #c=<id> (or ?c=<id>).
+//  I3s  ⛶ open(id) activates only a Full View of THAT conversation, else creates …#c=<id>.
+//       A Full View of another conversation, or one without an id, is never activated.
+//  I13  a Full View without a valid id — or whose own tab is not among that id's Full Views (R3-A) —
+//       is UNBOUND: never Primary, never a Secondary of anyone,
+//       never activated by ⛶. An invalid id passed to open() is refused (nothing created).
+//  Origin («← Вернуться») is stored per conversation: solarConv:<id>:origin (written by the panel).
 
 export const FULL_PATH = "src/sidepanel/conversation-full.html";
-export const ORIGIN_KEY = "solarConvFullOrigin";   // chrome.storage.session: tab the user came from
+export const ORIGIN_KEY = "solarConvFullOrigin";   // chrome.storage.session: tab the user came from (legacy, no id)
+export const originKeyFor = (id) => `solarConv:${id}:origin`;   // L1.5: per conversation
+
+import { isConvId, parseConvParam } from "./conv-store.js";
 
 const isId = (n) => Number.isInteger(n) && n >= 0;
+const LEGACY = undefined;   // "no conversation id given at all" → P1b-R2 behaviour
 
 // {v:1, tabId, windowId} → {tabId|null, windowId} ; anything else → null
 export function parseOrigin(raw) {
@@ -51,8 +69,11 @@ export function createFullView(api) {
   const fullUrl = api.runtime.getURL(FULL_PATH);
   const isFullUrl = (u) => typeof u === "string" && (u === fullUrl || u.startsWith(fullUrl + "#") || u.startsWith(fullUrl + "?"));
 
-  // → [{tabId, windowId}] ascending tabId (lowest = oldest), or null when the lookup is unavailable
-  async function listFullTabs() {
+  const urlFor = (id) => `${fullUrl}#c=${id}`;
+
+  // → [{tabId, windowId, convId}] ascending tabId (lowest = oldest), or null when the lookup is unavailable.
+  // convId === undefined → every Full View (P1b-R2); a valid id → only that conversation's Full Views.
+  async function scan() {
     if (!api.runtime || typeof api.runtime.getContexts !== "function") return null;
     let ctx;
     try { ctx = await api.runtime.getContexts({ contextTypes: ["TAB"] }); } catch { return null; }
@@ -60,9 +81,15 @@ export function createFullView(api) {
     const byTab = new Map();
     for (const c of ctx) {
       if (!c || !isFullUrl(c.documentUrl) || !isId(c.tabId) || c.frameId > 0) continue;
-      byTab.set(c.tabId, { tabId: c.tabId, windowId: c.windowId });
+      byTab.set(c.tabId, { tabId: c.tabId, windowId: c.windowId, convId: parseConvParam(c.documentUrl) });
     }
     return [...byTab.values()].sort((a, b) => a.tabId - b.tabId);
+  }
+  async function listFullTabs(convId = LEGACY) {
+    const all = await scan();
+    if (!all) return null;
+    if (convId === LEGACY) return all.map(({ tabId, windowId }) => ({ tabId, windowId }));   // P1b-R2 shape
+    return all.filter((t) => t.convId !== null && t.convId === convId);
   }
 
   async function activate(t) {   // throws if the tab is gone; window focus is best effort
@@ -79,35 +106,45 @@ export function createFullView(api) {
 
   // «⛶ Экран» from the panel: activate the existing tab or create one. One operation at a time:
   // a second click while one runs gets the SAME promise (double-click guard).
-  let inflight = null;
-  function open() {
-    if (inflight) return inflight;
-    inflight = (async () => {
-      const tabs = await listFullTabs();
-      const fullIds = new Set((tabs || []).map((t) => t.tabId));
+  // L1.5: open(id) — only this conversation's Full Views (I3s); the guard is per conversation.
+  const inflight = new Map();
+  function open(convId = LEGACY) {
+    if (convId !== LEGACY && !isConvId(convId)) return Promise.resolve({ result: "error", error: "invalid conversation id" });
+    const gk = convId === LEGACY ? "" : convId;
+    if (inflight.has(gk)) return inflight.get(gk);
+    const p = (async () => {
+      const all = await scan();                        // every Full View: none of them may become "origin"
+      const tabs = all && (convId === LEGACY ? all.map(({ tabId, windowId }) => ({ tabId, windowId })) : all.filter((t) => t.convId === convId));
+      const fullIds = new Set((all || []).map((t) => t.tabId));
       const origin = await activeTab();
-      if (origin && !fullIds.has(origin.tabId)) {     // never record the transcript tab as "origin"
-        try { await api.storage.session.set({ [ORIGIN_KEY]: { v: 1, tabId: origin.tabId, windowId: origin.windowId, ts: Date.now() } }); }
+      if (origin && !fullIds.has(origin.tabId)) {     // never record a transcript tab as "origin"
+        const key = convId === LEGACY ? ORIGIN_KEY : originKeyFor(convId);
+        try { await api.storage.session.set({ [key]: { v: 1, tabId: origin.tabId, windowId: origin.windowId, ts: Date.now() } }); }
         catch { /* back still works with this tab's own window */ }
       }
-      for (const t of tabs || []) {                    // lowest id first (= Primary, I2)
+      for (const t of tabs || []) {                    // lowest id first (= Primary, I2 / I2s)
         try { await activate(t); return { result: "activated", tabId: t.tabId }; }
         catch { /* closed between lookup and update → next one; create only if none is left */ }
       }
-      const t = await api.tabs.create({ url: fullUrl });
+      const t = await api.tabs.create({ url: convId === LEGACY ? fullUrl : urlFor(convId) });
       return { result: tabs ? "created" : "created-no-lookup", tabId: t && t.id };
     })()
       .catch((e) => ({ result: "error", error: String((e && e.message) || e) }))
-      .finally(() => { inflight = null; });
-    return inflight;
+      .finally(() => { inflight.delete(gk); });
+    inflight.set(gk, p);
+    return p;
   }
 
   // Role of a transcript tab (I2). Never closes, never focuses anything.
   // → {role:"primary", provisional:false} | {role:"secondary", primary:{tabId,windowId}} |
   //   {role:"primary", provisional:true}  (lookup unavailable / own id unknown → re-classify later)
-  async function classify(selfTabId) {
-    const tabs = await listFullTabs();
+  //   L1.5: classify(selfTabId, convId) — convId null / invalid → {role:"unbound"} (I13);
+  //   a valid id → roles within that conversation only (I2s); omitted → P1b-R2.
+  async function classify(selfTabId, convId = LEGACY) {
+    if (convId !== LEGACY && !isConvId(convId)) return { role: "unbound", provisional: false };
+    const tabs = await listFullTabs(convId);
     if (!tabs || !isId(selfTabId)) return { role: "primary", provisional: true };
+    if (convId !== LEGACY && !tabs.some((t) => t.tabId === selfTabId)) return { role: "unbound", provisional: false, reason: "not-member" };   // R3-A
     const lowest = tabs[0];
     if (lowest && lowest.tabId < selfTabId) return { role: "secondary", provisional: false, primary: lowest };
     return { role: "primary", provisional: false };
@@ -115,9 +152,11 @@ export function createFullView(api) {
 
   // «Перейти к основной стенограмме»: looked up at click time; older tabs tried in ascending id
   // order (one may close between lookup and activation). Never creates, never closes.
-  async function goToPrimary(selfTabId) {
-    const tabs = await listFullTabs();
+  async function goToPrimary(selfTabId, convId = LEGACY) {
+    if (convId !== LEGACY && !isConvId(convId)) return { result: "unbound" };
+    const tabs = await listFullTabs(convId);
     if (!tabs) return { result: "unknown" };
+    if (convId !== LEGACY && !tabs.some((t) => t.tabId === selfTabId)) return { result: "unbound" };   // R3-A
     for (const t of tabs) {
       if (!(t.tabId < selfTabId)) break;
       try { await activate(t); return { result: "activated", tabId: t.tabId, windowId: t.windowId }; }
@@ -160,5 +199,6 @@ export function createFullView(api) {
     } catch { return "unknown"; }
   }
 
-  return { fullUrl, isFullUrl, listFullTabs, open, classify, goToPrimary, back, validateOrigin, panelState };
+  return { fullUrl, urlFor, isFullUrl, listFullTabs, open, classify, goToPrimary, back, validateOrigin, panelState };
 }
+// END — ask 2 r4 / answer 2 r4

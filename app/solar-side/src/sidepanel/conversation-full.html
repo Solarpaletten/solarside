@@ -1,4 +1,5 @@
 <!doctype html>
+<!-- ask 2 r6 · answer 2 r6 · CHECK ID: SS-L15-RECON-002 · FILE: app/solar-side/src/sidepanel/conversation-full.html · REVISION: r6 (unchanged since r5, L1.5 S4) · base be2f8aa (sha 222a6b20…) -->
 <html lang="ru">
 <head>
   <meta charset="utf-8" />
@@ -26,11 +27,17 @@
   </div>
   <p id="full-secondary" class="solar-conv-note hidden">Эта стенограмма уже открыта в другой вкладке. Здесь — дополнительный просмотр, он обновляется вместе с основной. Вкладка не закрывается автоматически.</p>
   <p id="full-status" class="solar-conv-note hidden" role="status" aria-live="polite"></p>
-  <p id="full-panel-closed" class="solar-conv-note hidden" role="status">Ни одна боковая панель Solar Side не открыта — запись остановлена. Стенограмма ниже остаётся до закрытия Chrome или до первой реплики новой беседы в панели.</p>
+  <p id="full-conv-state" class="solar-conv-note hidden" role="status" aria-live="polite"></p>
+  <p id="full-role-note" class="solar-conv-note hidden">Роль вкладки пока предварительная — Chrome не дал список вкладок; проверяю ещё раз.</p>
   <p id="full-close-hint" class="solar-conv-note hidden" role="status">Chrome не дал закрыть вкладку автоматически — закройте её сами (⌘W). Разговор продолжается в боковой панели Solar Side.</p>
-  <p class="solar-conv-note">Только просмотр. Данные — копия текущей сессии панели в памяти браузера (chrome.storage.session); на диск не сохраняются и исчезают при закрытии Chrome.</p>
+  <p class="solar-conv-note">Только просмотр одной беседы. Данные — копия этой беседы в памяти браузера (chrome.storage.session); на диск не сохраняются и исчезают при закрытии Chrome или перезапуске расширения. Другие беседы на эту вкладку не попадают.</p>
+  <section id="full-chooser" class="hidden">
+    <h2 class="full-meta">Выберите беседу</h2>
+    <ol id="full-chooser-list" class="full-feed"></ol>
+  </section>
   <ol id="full-feed" class="full-feed"></ol>
   <p id="full-empty" class="solar-conv-empty">Реплик пока нет.</p>
   <script type="module" src="./conversation-full.js"></script>
 </body>
 </html>
+<!-- END — ask 2 r6 / answer 2 r6 -->
