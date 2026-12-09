@@ -4,6 +4,32 @@ Versions follow SemVer (MAJOR.MINOR.PATCH). The browser extension and Solar Core
 versioned independently: the extension version lives in `app/solar-side/manifest.json`
 (`version` + `version_name`), Solar Core reports its own version on `/v1/health`.
 
+## [0.3.1] — Language Preferences · Lite
+
+- **Release date:** 2026-12-08 (day of Chrome QA PASS · local SEAL; GitHub publication is a separate step)
+- **Extension:** 0.3.0 → 0.3.1 · **Solar Core:** 0.1.0 (unchanged)
+- **Accepted:** Mac APPLY 1.sh R1 (2160b2a3…) 22/22 · JS 212/212 · Chrome QA PASS
+
+### Added
+- Conversation language defaults for the first run: «Я» RU → EN, «Собеседник» EN → RU.
+- The last chosen directions become the defaults of NEW conversations: `chrome.storage.local`,
+  one key per side (`convLangPrefs.a` / `convLangPrefs.b`, schema v1), written by one queue per panel.
+- Per-side validation: a broken stored side falls back to its default and the other side is kept;
+  a same-language pair is never stored.
+- `tests/js/conv-lang-prefs.test.mjs`: 24 tests (defaults, validation, delayed read, overlapping,
+  failed and out-of-order writes, two windows).
+
+### Unchanged
+- An open conversation is never changed by a choice made in another window.
+- `lib/conversation.js` and its library defaults; Session Binding (`solarConv:*`), Full View,
+  quick Translate (`translatePrefs`), microphones (`convMics`), STT, TTS, the Solar Core protocol.
+
+### Known limitations
+- If the window that made the newest choice is already closed when an older write from another
+  window lands, that one choice can be lost; the next conversation opens with the other choice.
+- Still open from 0.3.0: SS-ERR-001 (Air is silent on tabs opened before an extension reload until
+  the tab is reloaded) and SS-RELEASE-001 (footer "Powered by Solar Core · v0.2").
+
 ## [0.3.0] — Session Binding · Lite
 
 - **Release date:** 2026-12-06

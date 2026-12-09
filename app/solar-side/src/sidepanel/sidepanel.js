@@ -44,6 +44,7 @@ import { buildTranslateRequest, directionOf, historyEntry, createHistoryQueue } 
 import { createVoiceRecorder, VoiceError, VOICE_LIMITS } from "../lib/voice-recorder.js";
 import { createVoiceFlow, VOICE_STATES, VOICE_MESSAGES } from "../lib/voice-flow.js";
 import { createConversation, CONV_LANGS, CONV_SRC_AUTO, CONV_FEED_LIMIT, CONV_FEED_HINT, CONV_MESSAGES, probeStt, transcriptText } from "../lib/conversation.js";
+import { createConvLangPrefs, bindConversationLangs, CONV_LANG_DEFAULTS } from "../lib/conv-lang-prefs.js";
 
 // ──────────── DOM refs ────────────
 const $ = (id) => document.getElementById(id);
@@ -1063,13 +1064,21 @@ conv = createConversation({
   onChange: convRender,
   getDeviceId: (side) => convMics[side] || undefined,
   beforeRecord: convSpeechStop,
+  defaults: CONV_LANG_DEFAULTS,        // SS-LANG-DEFAULT-001 D2: first run «Я» RU → EN, «Собеседник» EN → RU
+});
+// SS-LANG-DEFAULT-001: the last chosen directions (chrome.storage.local) become the defaults of THIS new
+// conversation — applied once, only to a side the user has not touched yet; never to another window's open conversation.
+const convLangs = bindConversationLangs({
+  conv,
+  prefs: createConvLangPrefs({ storage: chrome.storage.local, onChanged: (cb) => chrome.storage.onChanged.addListener(cb) }),
+  sync: (side, d) => { convSide[side].src.value = d.src; convSide[side].tgt.value = d.tgt; },
 });
 for (const side of ["a", "b"]) {
   const v0 = conv.view().sides[side];
   convFillLang(convSide[side].src, v0.src, side === "b");
   convFillLang(convSide[side].tgt, v0.tgt, false);
-  convSide[side].src.addEventListener("change", () => conv.setLangs(side, { src: convSide[side].src.value }));
-  convSide[side].tgt.addEventListener("change", () => conv.setLangs(side, { tgt: convSide[side].tgt.value }));
+  convSide[side].src.addEventListener("change", () => convLangs.change(side, { src: convSide[side].src.value }));
+  convSide[side].tgt.addEventListener("change", () => convLangs.change(side, { tgt: convSide[side].tgt.value }));
   convSide[side].mic.addEventListener("change", () => {
     convMics[side] = convSide[side].mic.value || "";
     chrome.storage.local.set({ [CONV_MICS_KEY]: { v: 1, a: convMics.a, b: convMics.b } });
