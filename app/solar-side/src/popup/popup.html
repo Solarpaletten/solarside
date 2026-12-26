@@ -4,39 +4,55 @@
     <meta charset="utf-8" />
     <title>Solar</title>
     <style>
+      :root {
+        --ss-bg:                   #FFFFFF;                   /* page and panel background (Architect: strictly white) */
+        --ss-surface:              #F7F7F8;                   /* secondary surfaces: settings panel, result card, source box, muted pill */
+        --ss-hover:                #F2F2F4;                   /* hover background of buttons / list items */
+        --ss-btn-bg:               #FFFFFF;                   /* secondary buttons */
+        --ss-text:                 #1F1F1F;                   /* body text (16.5:1 on white) */
+        --ss-text-muted:           #6B6B6B;                   /* secondary text, labels (5.3:1 white · 5.0:1 surface) */
+        --ss-control-border:       #8F8F99;                   /* outline of buttons, inputs, selects (3.2:1) */
+        --ss-brand:                #FF8A00;                   /* Solar brand orange: fills, outlines, logo (not for text: 2.4:1) */
+        --ss-brand-deep:           #FF5E00;                   /* end of the brand gradient */
+        --ss-focus:                #B35400;                   /* keyboard focus outline (5.0:1) */
+        --ss-ok:                   #1A7F37;                   /* success text / meter (5.1:1) */
+        --ss-err:                  #CF222E;                   /* error text (5.4:1) */
+      }
       body {
         margin: 0;
         padding: 16px;
         width: 280px;
-        background: #0e0e10;
-        color: #e6e6e6;
+        background: var(--ss-bg);
+        color: var(--ss-text);
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 13px;
       }
       h1 {
         margin: 0 0 4px;
         font-size: 14px;
-        background: linear-gradient(135deg, #ff8a00, #ff5e00);
+        background: linear-gradient(135deg, var(--ss-brand), var(--ss-brand-deep));
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
         background-clip: text;
       }
-      p { color: #aaa; margin: 4px 0 12px; }
-      .status { font-size: 11px; padding: 4px 8px; border-radius: 6px; background: #18181c; }
-      .ok { color: #6ad48a; }
-      .err { color: #ff5d5d; }
+      p { color: var(--ss-text-muted); margin: 4px 0 12px; }
+      .status { font-size: 11px; padding: 4px 8px; border-radius: 6px; background: var(--ss-surface); }
+      .ok { color: var(--ss-ok); }
+      .err { color: var(--ss-err); }
       button {
         display: block;
         width: 100%;
         margin-top: 8px;
         padding: 8px;
-        background: #1c1c20;
-        color: #ddd;
-        border: 1px solid #2a2a2f;
+        background: var(--ss-btn-bg);
+        color: var(--ss-text);
+        border: 1px solid var(--ss-control-border);
         border-radius: 6px;
         cursor: pointer;
       }
-      button:hover { background: #25252a; color: #fff; }
+      button:hover { background: var(--ss-hover); color: var(--ss-text); }
+      /* COLOR R0.1 · O-1 — brand keyboard focus instead of Chrome's default blue ring */
+      :focus-visible { outline: 2px solid var(--ss-focus); outline-offset: 2px; }
     </style>
   </head>
   <body>

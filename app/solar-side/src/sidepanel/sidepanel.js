@@ -45,11 +45,13 @@ import { createVoiceRecorder, VoiceError, VOICE_LIMITS } from "../lib/voice-reco
 import { createVoiceFlow, VOICE_STATES, VOICE_MESSAGES } from "../lib/voice-flow.js";
 import { createConversation, CONV_LANGS, CONV_SRC_AUTO, CONV_FEED_LIMIT, CONV_FEED_HINT, CONV_MESSAGES, probeStt, transcriptText } from "../lib/conversation.js";
 import { createConvLangPrefs, bindConversationLangs, CONV_LANG_DEFAULTS } from "../lib/conv-lang-prefs.js";
+import { extensionVersion, footerText, footerTitle } from "../lib/version.js";
 
 // ──────────── DOM refs ────────────
 const $ = (id) => document.getElementById(id);
 const els = {
   status: $("solar-status"),
+  footer: $("solar-footer-text"),
   settingsBtn: $("solar-settings-btn"),
   historyBtn: $("solar-history-btn"),
   settings: $("solar-settings"),
@@ -300,6 +302,13 @@ function show(section) {
 }
 
 // ──────────── Health badge ────────────
+// VERSION R0: the footer shows the installed extension version and the Core version of THIS check
+// only (null = the check failed → no Core number). Updated together with the badge, no polling.
+function renderFooter(core) {
+  if (!els.footer) return;
+  els.footer.textContent = footerText({ ext: extensionVersion(chrome.runtime), core });
+  els.footer.title = footerTitle(new Date());
+}
 async function refreshHealth() {
   try {
     const h = await checkHealth();
@@ -308,9 +317,11 @@ async function refreshHealth() {
       ? `● ${h.env} · ${providers.join(", ")}`
       : `● ${h.env} · no AI key`;
     els.status.className = `solar-status ${providers.length ? "ok" : "warn"}`;
+    renderFooter(h && h.version);
   } catch (e) {
     els.status.textContent = "● offline";
     els.status.className = "solar-status err";
+    renderFooter(null);
   }
 }
 
