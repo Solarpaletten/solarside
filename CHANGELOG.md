@@ -4,6 +4,39 @@ Versions follow SemVer (MAJOR.MINOR.PATCH). The browser extension and Solar Core
 versioned independently: the extension version lives in `app/solar-side/manifest.json`
 (`version` + `version_name`), Solar Core reports its own version on `/v1/health`.
 
+## [0.3.2] — Light Theme & Version Footer · Lite
+
+- **Release date:** 2026-12-26
+- **Extension:** 0.3.1 → 0.3.2 · **Solar Core:** 0.1.0 (unchanged)
+- **Functional commit:** 0eebf15e61736f9a5e8401497b2968adc790e123 (Git SEAL R0, local, 8 files, +560 / −164)
+- **Accepted on the functional tree:** JS 240/240 (11 files) · QA Runner R0.2: 17 PASS / 0 FAIL / 0 BLOCKED /
+  1 UNVERIFIED (NET-3) · Architect visual confirmations CQ-5 / POP-2 / OPT-3
+
+### Added
+- Light theme (SS-SPRINT01-COLOR-001, COLOR R0 / R0.1): one token palette (`--ss-*`) for the side panel,
+  Conversation, Full View, popup and options; white background, Solar orange for fills and outlines,
+  darker orange `#B35400` for orange text and links.
+- Brand keyboard focus ring: 2px `#B35400` on `:focus-visible` in the side panel, popup and options
+  (no default blue ring); brand accent on sliders.
+- Version footer (SS-SPRINT01-VERSION-001): "Solar Side <manifest version> · Solar Core <version from
+  /v1/health>"; "Solar Core offline" when the check fails, "Solar Core version unknown" for a malformed
+  answer. The Core part is the result of the last check (its time in the tooltip); no polling.
+- `tests/js/theme.test.mjs` (21 tests) and `tests/js/version.test.mjs` (7 tests).
+
+### Fixed
+- SS-RELEASE-001: the hard-coded footer "Powered by Solar Core · v0.2" shows the real versions now.
+
+### Unchanged
+- Air on web pages (`content.css` keeps its own style), Conversation, STT, TTS, Session Binding,
+  language preferences, the Solar Core protocol, manifest permissions.
+
+### Known limitations
+- Still open: SS-ERR-001 (incl. the `content.js` sendMessage error on tabs opened before an extension
+  reload) and a `console.error` of the service worker when Solar Core is not reachable.
+- QA: NET-3 UNVERIFIED — the isolation proxy refused background connections of Chromium itself
+  (clients2.google.com, www.google.com); none reached the network, and the extension made no request
+  outside the allowed addresses (NET-2 PASS).
+
 ## [0.3.1] — Language Preferences · Lite
 
 - **Release date:** 2026-12-08 (day of Chrome QA PASS · local SEAL; GitHub publication is a separate step)
